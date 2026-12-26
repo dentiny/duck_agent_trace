@@ -1,0 +1,23 @@
+# name: test/sql/agent_trace.test
+# description: test agent_trace extension
+# group: [sql]
+
+# Before we load the extension, this will fail
+statement error
+SELECT agent_trace('Sam');
+----
+Catalog Error: Scalar Function with name agent_trace does not exist!
+
+# Require statement will ensure this test is run with this extension loaded
+require agent_trace
+
+# Confirm the extension works
+query I
+SELECT agent_trace('Sam');
+----
+AgentTrace Sam 🐥
+
+query I
+SELECT agent_trace_openssl_version('Michael') ILIKE 'AgentTrace Michael, my linked OpenSSL version is OpenSSL%';
+----
+true
