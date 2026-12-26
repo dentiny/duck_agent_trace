@@ -7,7 +7,7 @@ require agent_trace
 statement ok
 ATTACH ':memory:' AS sub_state;
 
-# First subscribe auto-migrates sync_state schema to v2 with zero prior ceremony
+# First subscribe auto-migrates sync_state schema with zero prior ceremony
 query TTTTIIT
 SELECT name, harness, lance_uri, user_id, poll_interval_ms, max_steps_per_segment, enabled
 FROM agent_trace_subscribe(

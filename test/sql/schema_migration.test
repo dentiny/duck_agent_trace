@@ -42,7 +42,7 @@ ATTACH ':memory:' AS sync_state_db;
 query TTI
 CALL migrate_agent_trace_schema(catalog := 'sync_state_db', scope := 'sync_state');
 ----
-sync_state_db	sync_state	2
+sync_state_db	sync_state	1
 
 query I
 SELECT count(*) FROM sync_state_db.agent_trace_state.session_cursors;
@@ -54,7 +54,7 @@ SELECT count(*) FROM sync_state_db.agent_trace_state.subscriptions;
 ----
 0
 
-# Rollback sync_state 2 -> 1 drops subscriptions and restores v1 schema, then cleanly re-applies to 2
+# Rollback sync_state 1 -> 0 drops all state tables, then cleanly re-applies to 1
 statement ok
 CALL duck_schema_rollback('sync_state', 1, catalog_name := 'sync_state_db', schema_name := 'agent_trace_state');
 
@@ -66,7 +66,7 @@ Catalog Error
 query TTI
 CALL migrate_agent_trace_schema(catalog := 'sync_state_db', scope := 'sync_state');
 ----
-sync_state_db	sync_state	2
+sync_state_db	sync_state	1
 
 # Rollback via duck_schema_rollback and cleanly re-apply
 statement ok
