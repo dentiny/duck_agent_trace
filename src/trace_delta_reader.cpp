@@ -139,56 +139,53 @@ void CommitFileWatermarks(ClientContext &context, const Identifier &state_catalo
 	}
 
 	auto conn = Connection::CreateInternal(context);
-	auto begin_res = conn.Query("BEGIN TRANSACTION");
-	if (begin_res->HasError()) {
-		begin_res->ThrowError();
-	}
+	conn.BeginTransaction();
+	try {
+		const string upsert_sql = "INSERT INTO " + QualifiedWatermarksTable(state_catalog) +
+		                          " (file_key, harness, session_id, generation, acked_offset, cursor_token, "
+		                          "prefix_4k_sha256, last_mtime_ns, last_size, updated_at) "
+		                          "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now()) "
+		                          "ON CONFLICT (file_key) DO UPDATE SET "
+		                          "harness = EXCLUDED.harness, "
+		                          "session_id = EXCLUDED.session_id, "
+		                          "generation = EXCLUDED.generation, "
+		                          "acked_offset = EXCLUDED.acked_offset, "
+		                          "cursor_token = EXCLUDED.cursor_token, "
+		                          "prefix_4k_sha256 = EXCLUDED.prefix_4k_sha256, "
+		                          "last_mtime_ns = EXCLUDED.last_mtime_ns, "
+		                          "last_size = EXCLUDED.last_size, "
+		                          "updated_at = now()";
 
-	const string upsert_sql = "INSERT INTO " + QualifiedWatermarksTable(state_catalog) +
-	                          " (file_key, harness, session_id, generation, acked_offset, cursor_token, "
-	                          "prefix_4k_sha256, last_mtime_ns, last_size, updated_at) "
-	                          "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now()) "
-	                          "ON CONFLICT (file_key) DO UPDATE SET "
-	                          "harness = EXCLUDED.harness, "
-	                          "session_id = EXCLUDED.session_id, "
-	                          "generation = EXCLUDED.generation, "
-	                          "acked_offset = EXCLUDED.acked_offset, "
-	                          "cursor_token = EXCLUDED.cursor_token, "
-	                          "prefix_4k_sha256 = EXCLUDED.prefix_4k_sha256, "
-	                          "last_mtime_ns = EXCLUDED.last_mtime_ns, "
-	                          "last_size = EXCLUDED.last_size, "
-	                          "updated_at = now()";
-
-	auto stmt = conn.Prepare(upsert_sql);
-	if (stmt->HasError()) {
-		conn.Query("ROLLBACK");
-		stmt->GetErrorObject().Throw();
-	}
-
-	for (const auto &wm : watermarks) {
-		vector<Value> params;
-		params.reserve(9);
-		params.push_back(Value(wm.file_key));
-		params.push_back(Value(wm.harness));
-		params.push_back(Value(wm.session_id));
-		params.push_back(Value::BIGINT(wm.generation));
-		params.push_back(Value::BIGINT(wm.acked_offset));
-		params.push_back(wm.cursor_token.empty() ? Value(LogicalType::VARCHAR) : Value(wm.cursor_token));
-		params.push_back(wm.prefix_4k_sha256.empty() ? Value(LogicalType::VARCHAR) : Value(wm.prefix_4k_sha256));
-		params.push_back(Value::BIGINT(wm.last_mtime_ns));
-		params.push_back(Value::BIGINT(wm.last_size));
-
-		auto exec_res = stmt->Execute(params);
-		if (exec_res->HasError()) {
-			conn.Query("ROLLBACK");
-			exec_res->ThrowError();
+		auto stmt = conn.Prepare(upsert_sql);
+		if (stmt->HasError()) {
+			stmt->GetErrorObject().Throw();
 		}
-	}
 
-	auto commit_res = conn.Query("COMMIT");
-	if (commit_res->HasError()) {
-		conn.Query("ROLLBACK");
-		commit_res->ThrowError();
+		for (const auto &wm : watermarks) {
+			vector<Value> params;
+			params.reserve(9);
+			params.push_back(Value(wm.file_key));
+			params.push_back(Value(wm.harness));
+			params.push_back(Value(wm.session_id));
+			params.push_back(Value::BIGINT(wm.generation));
+			params.push_back(Value::BIGINT(wm.acked_offset));
+			params.push_back(wm.cursor_token.empty() ? Value(LogicalType::VARCHAR) : Value(wm.cursor_token));
+			params.push_back(wm.prefix_4k_sha256.empty() ? Value(LogicalType::VARCHAR) : Value(wm.prefix_4k_sha256));
+			params.push_back(Value::BIGINT(wm.last_mtime_ns));
+			params.push_back(Value::BIGINT(wm.last_size));
+
+			auto exec_res = stmt->Execute(params);
+			if (exec_res->HasError()) {
+				exec_res->ThrowError();
+			}
+		}
+
+		conn.Commit();
+	} catch (...) {
+		if (conn.HasActiveTransaction()) {
+			conn.Rollback();
+		}
+		throw;
 	}
 }
 
