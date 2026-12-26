@@ -1,18 +1,19 @@
 #include "trace_discovery.hpp"
 
-#include "duckdb/common/exception.hpp"
+#include "agent_trace_ffi.h"
 #include "duckdb/common/file_system.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
-#include "trace_harness_factory.hpp"
+#include "rust_ffi.hpp"
 #include "trace_utils.hpp"
 
-#include <algorithm>
-#include <tuple>
 #include <utility>
 
 namespace duckdb {
+
+using namespace duckdb_yyjson; // NOLINT(google-build-using-namespace)
+
 namespace {
 
 struct DiscoverBindData : public TableFunctionData {
@@ -25,14 +26,6 @@ struct DiscoverState : public GlobalTableFunctionState {
 	vector<DiscoveredTraceStream> streams;
 	idx_t offset = 0;
 };
-
-string ResolveExistingDir(FileSystem &fs, const string &dir) {
-	const string resolved = fs.CanonicalizePath(fs.ExpandPath(dir));
-	if (!fs.DirectoryExists(resolved)) {
-		throw InvalidInputException("Trace root_dir '%s' does not exist", resolved);
-	}
-	return resolved;
-}
 
 unique_ptr<FunctionData> BindDiscover(ClientContext &, TableFunctionBindInput &input, vector<LogicalType> &types,
                                       vector<Identifier> &names) {
@@ -82,34 +75,37 @@ void DiscoverFunction(ClientContext &context, TableFunctionInput &input, DataChu
 vector<DiscoveredTraceStream> DiscoverTraceStreams(ClientContext &context, const string &root_dir,
                                                    const string &harness_filter) {
 	auto &fs = FileSystem::GetFileSystem(context);
-	vector<DiscoveredTraceStream> streams;
+	const string expanded_root = root_dir.empty() ? "" : fs.ExpandPath(root_dir);
+	const string home_dir = fs.GetHomeDirectory();
 
-	if (!harness_filter.empty()) {
-		auto harness = TraceHarnessFactory::Create(harness_filter);
-		if (!root_dir.empty()) {
-			harness->Discover(fs, ResolveExistingDir(fs, root_dir), false, streams);
-		} else {
-			const string target_dir = harness->DefaultRoot(fs, fs.GetHomeDirectory());
-			if (target_dir.empty()) {
-				throw InvalidInputException("root_dir parameter is required for custom harness '%s'", harness_filter);
-			}
-			if (fs.DirectoryExists(target_dir)) {
-				harness->Discover(fs, target_dir, true, streams);
-			}
-		}
-	} else {
-		const string home_root = root_dir.empty() ? fs.GetHomeDirectory() : ResolveExistingDir(fs, root_dir);
-		for (const auto &harness : TraceHarnessFactory::GetBuiltinHarnesses()) {
-			const string subdir = harness->DefaultRoot(fs, home_root);
-			if (!subdir.empty() && fs.DirectoryExists(subdir)) {
-				harness->Discover(fs, subdir, true, streams);
-			}
+	YyJsonMutDoc req_doc(yyjson_mut_doc_new(nullptr));
+	yyjson_mut_val *root = yyjson_mut_obj(req_doc.get());
+	JsonAddOptString(req_doc.get(), root, "root_dir", expanded_root);
+	JsonAddOptString(req_doc.get(), root, "harness", harness_filter);
+	JsonAddOptString(req_doc.get(), root, "home_dir", home_dir);
+	yyjson_mut_doc_set_root(req_doc.get(), root);
+
+	yyjson_val *ok = nullptr;
+	auto resp_doc = CallRustFfi(agent_trace_ffi_discover_streams, WriteJsonMutDoc(req_doc.get()), ok);
+
+	vector<DiscoveredTraceStream> streams;
+	yyjson_val *arr = yyjson_obj_get(ok, "streams");
+	if (arr && yyjson_is_arr(arr)) {
+		streams.reserve(yyjson_arr_size(arr));
+		size_t idx = 0;
+		size_t max = 0;
+		yyjson_val *item = nullptr;
+		yyjson_arr_foreach(arr, idx, max, item) {
+			DiscoveredTraceStream stream;
+			stream.file_key = JsonGetString(item, "file_key");
+			stream.harness = JsonGetString(item, "harness");
+			stream.session_id = JsonGetString(item, "session_id");
+			stream.path = JsonGetString(item, "path");
+			stream.size_bytes = JsonGetInt64(item, "size_bytes");
+			stream.mtime_ns = JsonGetInt64(item, "mtime_ns");
+			streams.push_back(std::move(stream));
 		}
 	}
-
-	std::sort(streams.begin(), streams.end(), [](const DiscoveredTraceStream &a, const DiscoveredTraceStream &b) {
-		return std::tie(a.harness, a.session_id, a.file_key) < std::tie(b.harness, b.session_id, b.file_key);
-	});
 	return streams;
 }
 
