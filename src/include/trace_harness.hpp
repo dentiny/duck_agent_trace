@@ -1,7 +1,6 @@
 #pragma once
 
 #include "duckdb/common/types.hpp"
-#include "duckdb/common/unique_ptr.hpp"
 #include "duckdb/common/vector.hpp"
 
 namespace duckdb {
@@ -35,9 +34,5 @@ public:
 	virtual void Discover(FileSystem &fs, const string &root_dir, bool default_layout,
 	                      vector<DiscoveredTraceStream> &out) const = 0;
 };
-
-const vector<unique_ptr<TraceHarness>> &GetBuiltinTraceHarnesses();
-const TraceHarness *FindBuiltinTraceHarness(const string &name);
-unique_ptr<TraceHarness> MakeGenericTraceHarness(string name);
 
 } // namespace duckdb

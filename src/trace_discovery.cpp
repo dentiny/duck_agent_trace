@@ -5,9 +5,10 @@
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
+#include "trace_harness_factory.hpp"
+#include "trace_utils.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <utility>
 
 namespace duckdb {
@@ -24,10 +25,6 @@ struct DiscoverState : public GlobalTableFunctionState {
 	idx_t offset = 0;
 };
 
-bool IsBlank(const string &input) {
-	return std::all_of(input.begin(), input.end(), [](unsigned char c) { return std::isspace(c) != 0; });
-}
-
 unique_ptr<FunctionData> BindDiscover(ClientContext &, TableFunctionBindInput &input, vector<LogicalType> &types,
                                       vector<Identifier> &names) {
 	auto data = make_uniq<DiscoverBindData>();
@@ -38,7 +35,7 @@ unique_ptr<FunctionData> BindDiscover(ClientContext &, TableFunctionBindInput &i
 				throw InvalidInputException("root_dir must not be NULL");
 			}
 			data->root_dir = StringValue::Get(parameter.second);
-			if (IsBlank(data->root_dir)) {
+			if (IsBlankString(data->root_dir)) {
 				throw InvalidInputException("root_dir must not be empty");
 			}
 		} else if (param_name == "harness") {
@@ -46,7 +43,7 @@ unique_ptr<FunctionData> BindDiscover(ClientContext &, TableFunctionBindInput &i
 				throw InvalidInputException("harness must not be NULL");
 			}
 			data->harness = StringValue::Get(parameter.second);
-			if (IsBlank(data->harness)) {
+			if (IsBlankString(data->harness)) {
 				throw InvalidInputException("harness must not be empty");
 			}
 		}
@@ -97,13 +94,7 @@ vector<DiscoveredTraceStream> DiscoverTraceStreams(ClientContext &context, const
 	vector<DiscoveredTraceStream> streams;
 
 	if (!harness_filter.empty()) {
-		const TraceHarness *builtin = FindBuiltinTraceHarness(harness_filter);
-		unique_ptr<TraceHarness> custom_harness;
-		const TraceHarness *harness = builtin;
-		if (!harness) {
-			custom_harness = MakeGenericTraceHarness(harness_filter);
-			harness = custom_harness.get();
-		}
+		auto harness = TraceHarnessFactory::Create(harness_filter);
 
 		string target_dir;
 		bool default_layout = false;
@@ -134,7 +125,7 @@ vector<DiscoveredTraceStream> DiscoverTraceStreams(ClientContext &context, const
 			home_root = fs.GetHomeDirectory();
 		}
 
-		for (const auto &harness : GetBuiltinTraceHarnesses()) {
+		for (const auto &harness : TraceHarnessFactory::GetBuiltinHarnesses()) {
 			const string subdir = harness->DefaultRoot(fs, home_root);
 			if (subdir.empty() || !fs.DirectoryExists(subdir)) {
 				continue;
