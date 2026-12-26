@@ -1,4 +1,5 @@
 INSERT INTO {{catalog}}.agent_trace_state.file_watermarks (
+    subscription_name,
     file_key,
     harness,
     session_id,
@@ -10,8 +11,8 @@ INSERT INTO {{catalog}}.agent_trace_state.file_watermarks (
     last_size,
     updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
-ON CONFLICT (file_key) DO UPDATE SET
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
+ON CONFLICT (subscription_name, file_key) DO UPDATE SET
     harness = EXCLUDED.harness,
     session_id = EXCLUDED.session_id,
     generation = EXCLUDED.generation,

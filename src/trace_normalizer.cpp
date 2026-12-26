@@ -19,6 +19,7 @@ namespace {
 
 struct NormalizeBindData : public TableFunctionData {
 	Identifier state_catalog;
+	string subscription = DEFAULT_SUBSCRIPTION_NAME;
 	string root_dir;
 	string harness;
 	bool commit = false;
@@ -37,6 +38,8 @@ unique_ptr<FunctionData> BindNormalizeDeltas(ClientContext &context, TableFuncti
 		const auto &param_name = parameter.first.GetIdentifierName();
 		if (param_name == "state_catalog") {
 			data->state_catalog = Identifier(ParseNonBlankString(parameter.second, "state_catalog"));
+		} else if (param_name == "subscription") {
+			data->subscription = ParseNonBlankString(parameter.second, "subscription");
 		} else if (param_name == "root_dir") {
 			data->root_dir = ParseNonBlankString(parameter.second, "root_dir");
 		} else if (param_name == "harness") {
@@ -71,8 +74,8 @@ void NormalizeDeltasFunction(ClientContext &context, TableFunctionInput &input, 
 	auto &state = input.global_state->Cast<NormalizeState>();
 	if (!state.initialized) {
 		const auto &bind_data = input.bind_data->Cast<NormalizeBindData>();
-		auto deltas =
-		    ReadTraceDeltas(context, bind_data.state_catalog, bind_data.root_dir, bind_data.harness, bind_data.commit);
+		auto deltas = ReadTraceDeltas(context, bind_data.state_catalog, bind_data.root_dir, bind_data.harness,
+		                              bind_data.commit, bind_data.subscription);
 		if (deltas && deltas->lines && deltas->lines_len > 0) {
 			const AgentTraceNormalizeRequest req {deltas->lines, deltas->lines_len};
 			AgentTraceNormalizeResult *raw_res = nullptr;
@@ -118,6 +121,7 @@ void RegisterTraceNormalizer(ExtensionLoader &loader) {
 	                       InitNormalizeDeltas);
 	function.GetSignature().WithTypedKwargs("options", [](TypedKwargs &options) {
 		options.Add("state_catalog", LogicalType::VARCHAR);
+		options.Add("subscription", LogicalType::VARCHAR);
 		options.Add("root_dir", LogicalType::VARCHAR);
 		options.Add("harness", LogicalType::VARCHAR);
 		options.Add("commit", LogicalType::BOOLEAN);

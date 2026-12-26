@@ -1,0 +1,163 @@
+# name: test/sql/trace_subscriptions.test
+# description: Test multi-subscription CRUD with STRUCT configs, partial update, auto-migration, validation, and watermark isolation
+# group: [sql]
+
+require agent_trace
+
+statement ok
+ATTACH ':memory:' AS sub_state;
+
+# First subscribe auto-migrates sync_state schema with zero prior ceremony
+query TTTTIIITT
+SELECT name, source.harness, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments,
+       created_at IS NOT NULL, updated_at >= created_at
+FROM agent_trace_subscribe(
+    state_catalog := 'sub_state',
+    name := 'local_all',
+    source := {'root_dir': 'test/data/traces'},
+    lance := {'uri': '{TEST_DIR}/all.lance', 'compact_min_fragments': 4},
+    user_id := 'alice'
+);
+----
+local_all	NULL	{TEST_DIR}/all.lance	alice	300000	100	4	true	true
+
+# Register a second concurrent subscription with a scalar harness filter and distinct destination
+query TTTTIII
+SELECT name, source.harness, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments
+FROM agent_trace_subscribe(
+    state_catalog := 'sub_state',
+    name := 'team_codex',
+    source := {'root_dir': 'test/data/traces/.codex/sessions', 'harness': 'codex'},
+    lance := {'uri': 's3://team-bucket/codex.lance', 'max_steps_per_segment': 50},
+    poll_interval_ms := 2000
+);
+----
+team_codex	codex	s3://team-bucket/codex.lance	NULL	2000	50	NULL
+
+# Partial update via agent_trace_update_subscription preserves untouched fields in source/lance
+query TTTTIII
+SELECT name, source.root_dir, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments
+FROM agent_trace_update_subscription(
+    state_catalog := 'sub_state',
+    name := 'local_all',
+    lance := {'compact_min_fragments': 8},
+    poll_interval_ms := 1000
+);
+----
+local_all	test/data/traces	{TEST_DIR}/all.lance	alice	1000	100	8
+
+# Partial update can clear nullable fields to NULL without clobbering sibling struct keys
+query TTTTIII
+SELECT name, source.root_dir, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments
+FROM agent_trace_update_subscription(
+    state_catalog := 'sub_state',
+    name := 'local_all',
+    lance := {'compact_min_fragments': NULL},
+    user_id := NULL
+);
+----
+local_all	test/data/traces	{TEST_DIR}/all.lance	NULL	1000	100	NULL
+
+# List all subscriptions ordered by name
+query TTTI
+SELECT name, source.harness, lance.uri, poll_interval_ms
+FROM agent_trace_subscriptions(state_catalog := 'sub_state')
+ORDER BY name;
+----
+local_all	NULL	{TEST_DIR}/all.lance	1000
+team_codex	codex	s3://team-bucket/codex.lance	2000
+
+# Per-subscription watermark isolation: committing local_all does not advance team_codex
+query I
+SELECT count(*)
+FROM read_agent_trace_deltas(
+    state_catalog := 'sub_state',
+    subscription := 'local_all',
+    root_dir := 'test/data/traces',
+    commit := true
+);
+----
+7
+
+query I
+SELECT count(*)
+FROM read_agent_trace_deltas(
+    state_catalog := 'sub_state',
+    subscription := 'local_all',
+    root_dir := 'test/data/traces',
+    commit := true
+);
+----
+0
+
+query I
+SELECT count(*)
+FROM read_agent_trace_deltas(
+    state_catalog := 'sub_state',
+    subscription := 'team_codex',
+    root_dir := 'test/data/traces/.codex/sessions',
+    harness := 'codex',
+    commit := true
+);
+----
+2
+
+# Unsubscribe without purge_state keeps watermarks
+query TTII
+SELECT name, removed, watermarks_purged, cursors_purged
+FROM agent_trace_unsubscribe(state_catalog := 'sub_state', name := 'team_codex', purge_state := false);
+----
+team_codex	true	0	0
+
+query I
+SELECT count(*) FROM sub_state.agent_trace_state.file_watermarks WHERE subscription_name = 'team_codex';
+----
+1
+
+# Unsubscribe with purge_state := true deletes subscription AND its scoped watermarks
+query TTII
+SELECT name, removed, watermarks_purged, cursors_purged
+FROM agent_trace_unsubscribe(state_catalog := 'sub_state', name := 'local_all', purge_state := true);
+----
+local_all	true	4	0
+
+query I
+SELECT count(*) FROM sub_state.agent_trace_state.file_watermarks WHERE subscription_name = 'local_all';
+----
+0
+
+# Validation errors
+statement error
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', lance := {'uri': '/tmp/a.lance'});
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', lance := {'uri': '/tmp/a.lance'}, poll_interval_ms := 10);
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', lance := {'uri': '/tmp/a.lance', 'compact_min_fragments': 1});
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', lance := {'unknown_key': 1, 'uri': '/tmp/a.lance'});
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', source := {'bad_key': 'x'}, lance := {'uri': '/tmp/a.lance'});
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_update_subscription(state_catalog := 'sub_state', name := 'nonexistent', poll_interval_ms := 5000);
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_update_subscription(state_catalog := 'sub_state', name := 'local_all');
+----
+Invalid Input Error

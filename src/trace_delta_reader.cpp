@@ -4,7 +4,6 @@
 #include "agent_trace_ffi.h"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/file_system.hpp"
-#include "duckdb/common/string_util.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/connection.hpp"
@@ -12,11 +11,10 @@
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "duckdb/main/prepared_statement.hpp"
 #include "duckdb/main/query_result.hpp"
-#include "duckdb/parser/keyword_helper.hpp"
 #include "duckdb/transaction/transaction_context.hpp"
+#include "scoped_transaction.hpp"
 #include "trace_utils.hpp"
 
-#include <string_view>
 #include <utility>
 
 namespace duckdb {
@@ -37,6 +35,7 @@ struct StoredWatermark {
 
 struct ReadDeltasBindData : public TableFunctionData {
 	Identifier state_catalog;
+	string subscription = DEFAULT_SUBSCRIPTION_NAME;
 	string root_dir;
 	string harness;
 	bool commit = false;
@@ -48,37 +47,15 @@ struct ReadDeltasState : public GlobalTableFunctionState {
 	idx_t offset = 0;
 };
 
-class ScopedTransaction {
-public:
-	explicit ScopedTransaction(Connection &conn_p) : conn(conn_p) {
-		conn.BeginTransaction();
-	}
-	~ScopedTransaction() {
-		if (!committed && conn.HasActiveTransaction()) {
-			conn.Rollback();
-		}
-	}
-	ScopedTransaction(const ScopedTransaction &) = delete;
-	ScopedTransaction &operator=(const ScopedTransaction &) = delete;
-
-	void Commit() {
-		conn.Commit();
-		committed = true;
-	}
-
-private:
-	Connection &conn;
-	bool committed = false;
-};
-
-string RenderCatalogSql(std::string_view sql_template, const Identifier &catalog) {
-	return StringUtil::Replace(string(sql_template), "{{catalog}}",
-	                           KeywordHelper::WriteOptionallyQuoted(catalog.GetIdentifierName()));
-}
-
-vector<StoredWatermark> LoadFileWatermarks(ClientContext &context, const Identifier &state_catalog) {
+vector<StoredWatermark> LoadFileWatermarks(ClientContext &context, const Identifier &state_catalog,
+                                           const string &subscription_name) {
 	auto conn = Connection::CreateInternal(context);
-	auto result = conn.Query(RenderCatalogSql(AGENT_TRACE_SQL_LOAD_FILE_WATERMARKS, state_catalog));
+	auto stmt = conn.Prepare(RenderCatalogSql(AGENT_TRACE_SQL_LOAD_FILE_WATERMARKS, state_catalog));
+	if (stmt->HasError()) {
+		stmt->GetErrorObject().Throw();
+	}
+	vector<Value> params {Value(subscription_name)};
+	auto result = stmt->Execute(params);
 	if (result->HasError()) {
 		result->ThrowError();
 	}
@@ -102,7 +79,7 @@ vector<StoredWatermark> LoadFileWatermarks(ClientContext &context, const Identif
 	return watermarks;
 }
 
-void CommitFileWatermarks(ClientContext &context, const Identifier &state_catalog,
+void CommitFileWatermarks(ClientContext &context, const Identifier &state_catalog, const string &subscription_name,
                           const AgentTraceWatermark *watermarks, size_t len) {
 	if (!watermarks || len == 0) {
 		return;
@@ -123,6 +100,7 @@ void CommitFileWatermarks(ClientContext &context, const Identifier &state_catalo
 	for (size_t i = 0; i < len; i++) {
 		const auto &wm = watermarks[i];
 		vector<Value> params {
+		    Value(subscription_name),
 		    FfiVarchar(wm.file_key),
 		    FfiVarchar(wm.harness),
 		    FfiVarchar(wm.session_id),
@@ -149,6 +127,8 @@ unique_ptr<FunctionData> BindReadDeltas(ClientContext &context, TableFunctionBin
 		const auto &param_name = parameter.first.GetIdentifierName();
 		if (param_name == "state_catalog") {
 			data->state_catalog = Identifier(ParseNonBlankString(parameter.second, "state_catalog"));
+		} else if (param_name == "subscription") {
+			data->subscription = ParseNonBlankString(parameter.second, "subscription");
 		} else if (param_name == "root_dir") {
 			data->root_dir = ParseNonBlankString(parameter.second, "root_dir");
 		} else if (param_name == "harness") {
@@ -178,8 +158,8 @@ void ReadDeltasFunction(ClientContext &context, TableFunctionInput &input, DataC
 	auto &state = input.global_state->Cast<ReadDeltasState>();
 	if (!state.initialized) {
 		const auto &bind_data = input.bind_data->Cast<ReadDeltasBindData>();
-		state.result =
-		    ReadTraceDeltas(context, bind_data.state_catalog, bind_data.root_dir, bind_data.harness, bind_data.commit);
+		state.result = ReadTraceDeltas(context, bind_data.state_catalog, bind_data.root_dir, bind_data.harness,
+		                               bind_data.commit, bind_data.subscription);
 		state.initialized = true;
 	}
 	const idx_t total = state.result ? state.result->lines_len : 0;
@@ -201,7 +181,8 @@ void ReadDeltasFunction(ClientContext &context, TableFunctionInput &input, DataC
 } // namespace
 
 ReadDeltasResultPtr ReadTraceDeltas(ClientContext &context, const Identifier &state_catalog, const string &root_dir,
-                                    const string &harness_filter, bool commit_watermarks) {
+                                    const string &harness_filter, bool commit_watermarks,
+                                    const string &subscription_name) {
 	if (commit_watermarks && !context.transaction.IsAutoCommit()) {
 		throw InvalidInputException(
 		    "read_agent_trace_deltas(commit := true) cannot run inside an explicit transaction");
@@ -210,7 +191,7 @@ ReadDeltasResultPtr ReadTraceDeltas(ClientContext &context, const Identifier &st
 	auto &fs = FileSystem::GetFileSystem(context);
 	const string expanded_root = root_dir.empty() ? "" : fs.ExpandPath(root_dir);
 	const string home_dir = fs.GetHomeDirectory();
-	const auto existing = LoadFileWatermarks(context, state_catalog);
+	const auto existing = LoadFileWatermarks(context, state_catalog, subscription_name);
 
 	vector<AgentTraceWatermark> ffi_wms;
 	ffi_wms.reserve(existing.size());
@@ -244,7 +225,8 @@ ReadDeltasResultPtr ReadTraceDeltas(ClientContext &context, const Identifier &st
 	CheckFfiResult(rc, err);
 
 	if (commit_watermarks && res) {
-		CommitFileWatermarks(context, state_catalog, res->updated_watermarks, res->updated_watermarks_len);
+		CommitFileWatermarks(context, state_catalog, subscription_name, res->updated_watermarks,
+		                     res->updated_watermarks_len);
 	}
 	return res;
 }
@@ -253,6 +235,7 @@ void RegisterTraceDeltaReader(ExtensionLoader &loader) {
 	TableFunction function("read_agent_trace_deltas", {}, ReadDeltasFunction, BindReadDeltas, InitReadDeltas);
 	function.GetSignature().WithTypedKwargs("options", [](TypedKwargs &options) {
 		options.Add("state_catalog", LogicalType::VARCHAR);
+		options.Add("subscription", LogicalType::VARCHAR);
 		options.Add("root_dir", LogicalType::VARCHAR);
 		options.Add("harness", LogicalType::VARCHAR);
 		options.Add("commit", LogicalType::BOOLEAN);
