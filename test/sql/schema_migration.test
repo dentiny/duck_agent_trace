@@ -1,16 +1,16 @@
 # name: test/sql/schema_migration.test
-# description: test duck_schema-managed local and remote schema migrations
+# description: test duck_schema-managed sync_state and catalog schema migrations
 # group: [sql]
 
 require agent_trace
 
-# Migrate remote schema (agent_sessions) on default catalog
+# Migrate catalog schema (agent_sessions) on default catalog
 query TTI
-CALL migrate_agent_trace_schema(scope := 'remote');
+CALL migrate_agent_trace_schema(scope := 'catalog');
 ----
-memory	remote	1
+memory	catalog	1
 
-# Verify duck_schema ledger records the remote catalog version
+# Verify duck_schema ledger records the catalog version
 query TTII
 SELECT target_schema, target_table, current_version, latest_stored_version
 FROM duck_schema_version('catalog', schema_name := 'agent_sessions');
@@ -40,11 +40,11 @@ INSERT INTO agent_sessions.segments (
     'v1', TIMESTAMPTZ '2026-12-25 00:05:00+00'
 );
 
-# Re-running remote migration is idempotent and preserves existing data
+# Re-running catalog migration is idempotent and preserves existing data
 query TTI
-CALL migrate_agent_trace_schema(scope := 'remote');
+CALL migrate_agent_trace_schema(scope := 'catalog');
 ----
-memory	remote	1
+memory	catalog	1
 
 query I
 SELECT count(*) FROM agent_sessions.sessions;
@@ -62,28 +62,28 @@ INSERT INTO agent_sessions.sessions (
 ----
 Constraint Error
 
-# Migrate local schema (agent_trace_local) in an attached database without polluting default
+# Migrate sync_state schema (agent_trace_state) in an attached database without polluting default
 statement ok
-ATTACH ':memory:' AS local_state_db;
+ATTACH ':memory:' AS sync_state_db;
 
 query TTI
-CALL migrate_agent_trace_schema(catalog := 'local_state_db', scope := 'local');
+CALL migrate_agent_trace_schema(catalog := 'sync_state_db', scope := 'sync_state');
 ----
-local_state_db	local	1
+sync_state_db	sync_state	1
 
 statement ok
-INSERT INTO local_state_db.agent_trace_local.local_session_cursors (
+INSERT INTO sync_state_db.agent_trace_state.session_cursors (
     harness, session_id, total_steps, flushed_step_idx, next_segment_idx, dirty
 ) VALUES (
     'codex', 'codex-sess-1', 42, -1, 0, true
 );
 
 query I
-SELECT total_steps FROM local_state_db.agent_trace_local.local_session_cursors;
+SELECT total_steps FROM sync_state_db.agent_trace_state.session_cursors;
 ----
 42
 
-# Rollback remote schema via duck_schema_rollback and cleanly re-apply
+# Rollback catalog schema via duck_schema_rollback and cleanly re-apply
 statement ok
 CALL duck_schema_rollback('catalog', 1, schema_name := 'agent_sessions');
 
@@ -93,9 +93,9 @@ SELECT count(*) FROM agent_sessions.sessions;
 Catalog Error
 
 query TTI
-CALL migrate_agent_trace_schema(scope := 'remote');
+CALL migrate_agent_trace_schema(scope := 'catalog');
 ----
-memory	remote	1
+memory	catalog	1
 
 query I
 SELECT count(*) FROM agent_sessions.sessions;
@@ -128,7 +128,7 @@ statement ok
 BEGIN TRANSACTION;
 
 statement error
-CALL migrate_agent_trace_schema(catalog := 'local_state_db', scope := 'remote');
+CALL migrate_agent_trace_schema(catalog := 'sync_state_db', scope := 'catalog');
 ----
 Invalid Input Error
 

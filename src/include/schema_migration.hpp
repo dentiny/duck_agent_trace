@@ -9,8 +9,8 @@ class ExtensionLoader;
 class Identifier;
 
 enum class AgentTraceSchemaScope : uint8_t {
-	LOCAL,
-	REMOTE,
+	SYNC_STATE,
+	CATALOG,
 };
 
 //! Apply all pending embedded schema migrations for the given catalog and scope via duck_schema.

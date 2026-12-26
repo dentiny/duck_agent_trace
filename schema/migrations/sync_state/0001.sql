@@ -1,6 +1,6 @@
-CREATE SCHEMA IF NOT EXISTS agent_trace_local;
+CREATE SCHEMA IF NOT EXISTS agent_trace_state;
 
-CREATE TABLE agent_trace_local.local_file_watermarks (
+CREATE TABLE agent_trace_state.file_watermarks (
     file_key           VARCHAR PRIMARY KEY CHECK (regexp_matches(file_key, '\S')),
     harness            VARCHAR NOT NULL CHECK (harness IN ('codex', 'claude-code', 'antigravity', 'cursor')),
     session_id         VARCHAR NOT NULL CHECK (regexp_matches(session_id, '\S')),
@@ -14,7 +14,7 @@ CREATE TABLE agent_trace_local.local_file_watermarks (
     updated_at         TIMESTAMPTZ NOT NULL
 );
 
-CREATE TABLE agent_trace_local.local_session_cursors (
+CREATE TABLE agent_trace_state.session_cursors (
     harness            VARCHAR NOT NULL CHECK (harness IN ('codex', 'claude-code', 'antigravity', 'cursor')),
     session_id         VARCHAR NOT NULL CHECK (regexp_matches(session_id, '\S')),
     total_steps        BIGINT  NOT NULL DEFAULT 0 CHECK (total_steps >= 0),
@@ -25,7 +25,7 @@ CREATE TABLE agent_trace_local.local_session_cursors (
     PRIMARY KEY (harness, session_id)
 );
 
-CREATE TABLE agent_trace_local.local_media_hashes (
+CREATE TABLE agent_trace_state.media_hashes (
     harness            VARCHAR NOT NULL CHECK (harness IN ('codex', 'claude-code', 'antigravity', 'cursor')),
     session_id         VARCHAR NOT NULL CHECK (regexp_matches(session_id, '\S')),
     rel_path           VARCHAR NOT NULL CHECK (regexp_matches(rel_path, '\S')),

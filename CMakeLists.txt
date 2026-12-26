@@ -75,10 +75,10 @@ function(collect_agent_trace_migrations scope_dir var_name out_entries)
       PARENT_SCOPE)
 endfunction()
 
-collect_agent_trace_migrations("local" "AGENT_TRACE_LOCAL_MIGRATIONS"
-                               local_migration_entries)
-collect_agent_trace_migrations("remote" "AGENT_TRACE_REMOTE_MIGRATIONS"
-                               remote_migration_entries)
+collect_agent_trace_migrations("sync_state" "AGENT_TRACE_SYNC_STATE_MIGRATIONS"
+                               sync_state_migration_entries)
+collect_agent_trace_migrations("catalog" "AGENT_TRACE_CATALOG_MIGRATIONS"
+                               catalog_migration_entries)
 
 file(
   WRITE "${EMBEDDED_MIGRATIONS_HEADER}"
@@ -92,8 +92,8 @@ file(
   "\tstd::string_view roll_forward_sql;\n"
   "\tstd::string_view rollback_sql;\n"
   "};\n\n"
-  "${local_migration_entries}\n"
-  "${remote_migration_entries}\n"
+  "${sync_state_migration_entries}\n"
+  "${catalog_migration_entries}\n"
   "} // namespace duckdb\n")
 
 include_directories(${CMAKE_CURRENT_BINARY_DIR} src/include

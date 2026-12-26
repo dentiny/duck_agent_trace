@@ -25,7 +25,7 @@ struct MigrationSet {
 
 struct MigrateSchemaBindData : public TableFunctionData {
 	Identifier catalog;
-	AgentTraceSchemaScope scope = AgentTraceSchemaScope::REMOTE;
+	AgentTraceSchemaScope scope = AgentTraceSchemaScope::CATALOG;
 };
 
 struct MigrateSchemaState : public GlobalTableFunctionState {
@@ -34,25 +34,25 @@ struct MigrateSchemaState : public GlobalTableFunctionState {
 
 MigrationSet GetMigrationSet(AgentTraceSchemaScope scope) {
 	switch (scope) {
-	case AgentTraceSchemaScope::LOCAL:
-		return {"local", "agent_trace_local", "local_state", AGENT_TRACE_LOCAL_MIGRATIONS,
-		        sizeof(AGENT_TRACE_LOCAL_MIGRATIONS) / sizeof(AGENT_TRACE_LOCAL_MIGRATIONS[0])};
-	case AgentTraceSchemaScope::REMOTE:
-		return {"remote", "agent_sessions", "catalog", AGENT_TRACE_REMOTE_MIGRATIONS,
-		        sizeof(AGENT_TRACE_REMOTE_MIGRATIONS) / sizeof(AGENT_TRACE_REMOTE_MIGRATIONS[0])};
+	case AgentTraceSchemaScope::SYNC_STATE:
+		return {"sync_state", "agent_trace_state", "sync_state", AGENT_TRACE_SYNC_STATE_MIGRATIONS,
+		        sizeof(AGENT_TRACE_SYNC_STATE_MIGRATIONS) / sizeof(AGENT_TRACE_SYNC_STATE_MIGRATIONS[0])};
+	case AgentTraceSchemaScope::CATALOG:
+		return {"catalog", "agent_sessions", "catalog", AGENT_TRACE_CATALOG_MIGRATIONS,
+		        sizeof(AGENT_TRACE_CATALOG_MIGRATIONS) / sizeof(AGENT_TRACE_CATALOG_MIGRATIONS[0])};
 	}
 	throw InternalException("Unsupported AgentTraceSchemaScope");
 }
 
 AgentTraceSchemaScope ParseScope(const string &raw_scope) {
 	auto lowered = StringUtil::Lower(raw_scope);
-	if (lowered == "local") {
-		return AgentTraceSchemaScope::LOCAL;
+	if (lowered == "sync_state") {
+		return AgentTraceSchemaScope::SYNC_STATE;
 	}
-	if (lowered == "remote") {
-		return AgentTraceSchemaScope::REMOTE;
+	if (lowered == "catalog") {
+		return AgentTraceSchemaScope::CATALOG;
 	}
-	throw InvalidInputException("Invalid scope '%s': expected 'local' or 'remote'", raw_scope);
+	throw InvalidInputException("Invalid scope '%s': expected 'sync_state' or 'catalog'", raw_scope);
 }
 
 unique_ptr<FunctionData> BindMigrateSchema(ClientContext &context, TableFunctionBindInput &input,

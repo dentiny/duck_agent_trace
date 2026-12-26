@@ -16,8 +16,8 @@ SELECT count(*) FROM duck_schema_version();
 ----
 0
 
-# Default scope migrates remote agent_sessions schema
+# Default scope migrates agent_sessions catalog schema
 query TTI
 CALL migrate_agent_trace_schema();
 ----
-memory	remote	1
+memory	catalog	1
