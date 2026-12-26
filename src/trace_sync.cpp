@@ -51,11 +51,11 @@ string ExpandLocalPathIfNeeded(ClientContext &context, const string &uri) {
 	return FileSystem::GetFileSystem(context).ExpandPath(uri);
 }
 
-vector<AgentTraceKV> ToFfiKVs(const vector<std::pair<string, string>> &opts) {
+vector<AgentTraceKV> ToFfiKVs(const vector<LanceStorageOption> &opts) {
 	vector<AgentTraceKV> kvs;
 	kvs.reserve(opts.size());
 	for (const auto &entry : opts) {
-		kvs.push_back(AgentTraceKV {ToFfiStr(entry.first), ToFfiStr(entry.second)});
+		kvs.push_back(AgentTraceKV {ToFfiStr(entry.key), ToFfiStr(entry.value)});
 	}
 	return kvs;
 }

@@ -29,62 +29,62 @@ bool TryGetSecretBool(const KeyValueSecret &secret, const char *key, bool &out) 
 	return true;
 }
 
-void AppendS3Options(const KeyValueSecret &secret, vector<std::pair<string, string>> &opts) {
+void AppendS3Options(const KeyValueSecret &secret, vector<LanceStorageOption> &opts) {
 	string val;
 	if (TryGetSecretString(secret, "key_id", val)) {
-		opts.emplace_back("aws_access_key_id", val);
+		opts.push_back(LanceStorageOption {"aws_access_key_id", val});
 	}
 	if (TryGetSecretString(secret, "secret", val)) {
-		opts.emplace_back("aws_secret_access_key", val);
+		opts.push_back(LanceStorageOption {"aws_secret_access_key", val});
 	}
 	if (TryGetSecretString(secret, "session_token", val)) {
-		opts.emplace_back("aws_session_token", val);
+		opts.push_back(LanceStorageOption {"aws_session_token", val});
 	}
 	if (TryGetSecretString(secret, "region", val)) {
-		opts.emplace_back("aws_region", val);
+		opts.push_back(LanceStorageOption {"aws_region", val});
 	}
 
 	bool use_ssl = true;
 	if (TryGetSecretBool(secret, "use_ssl", use_ssl) && !use_ssl) {
-		opts.emplace_back("allow_http", "true");
+		opts.push_back(LanceStorageOption {"allow_http", "true"});
 	}
 	if (TryGetSecretString(secret, "endpoint", val)) {
 		if (!StringUtil::Contains(val, "://")) {
 			val = (use_ssl ? "https://" : "http://") + val;
 		}
-		opts.emplace_back("aws_endpoint", val);
+		opts.push_back(LanceStorageOption {"aws_endpoint", val});
 	}
 	if (TryGetSecretString(secret, "url_style", val) && StringUtil::Lower(val) == "path") {
-		opts.emplace_back("aws_virtual_hosted_style_request", "false");
+		opts.push_back(LanceStorageOption {"aws_virtual_hosted_style_request", "false"});
 	}
 }
 
-void AppendGcsOptions(const KeyValueSecret &secret, vector<std::pair<string, string>> &opts) {
+void AppendGcsOptions(const KeyValueSecret &secret, vector<LanceStorageOption> &opts) {
 	string val;
 	if (TryGetSecretString(secret, "service_account_key", val)) {
-		opts.emplace_back("google_service_account_key", val);
+		opts.push_back(LanceStorageOption {"google_service_account_key", val});
 	}
 	if (TryGetSecretString(secret, "key_id", val)) {
-		opts.emplace_back("aws_access_key_id", val);
+		opts.push_back(LanceStorageOption {"aws_access_key_id", val});
 	}
 	if (TryGetSecretString(secret, "secret", val)) {
-		opts.emplace_back("aws_secret_access_key", val);
+		opts.push_back(LanceStorageOption {"aws_secret_access_key", val});
 	}
 }
 
-void AppendAzureOptions(const KeyValueSecret &secret, vector<std::pair<string, string>> &opts) {
+void AppendAzureOptions(const KeyValueSecret &secret, vector<LanceStorageOption> &opts) {
 	string val;
 	if (TryGetSecretString(secret, "account_name", val)) {
-		opts.emplace_back("azure_storage_account_name", val);
+		opts.push_back(LanceStorageOption {"azure_storage_account_name", val});
 	}
 	if (TryGetSecretString(secret, "account_key", val)) {
-		opts.emplace_back("azure_storage_account_key", val);
+		opts.push_back(LanceStorageOption {"azure_storage_account_key", val});
 	}
 	if (TryGetSecretString(secret, "sas_token", val)) {
-		opts.emplace_back("azure_storage_sas_token", val);
+		opts.push_back(LanceStorageOption {"azure_storage_sas_token", val});
 	}
 	if (TryGetSecretString(secret, "endpoint", val)) {
-		opts.emplace_back("azure_storage_endpoint", val);
+		opts.push_back(LanceStorageOption {"azure_storage_endpoint", val});
 	}
 }
 
@@ -101,8 +101,8 @@ SecretMatch LookupFirstMatch(SecretManager &manager, CatalogTransaction &tx, con
 
 } // namespace
 
-vector<std::pair<string, string>> ResolveLanceStorageOptions(ClientContext &context, const string &uri) {
-	vector<std::pair<string, string>> opts;
+vector<LanceStorageOption> ResolveLanceStorageOptions(ClientContext &context, const string &uri) {
+	vector<LanceStorageOption> opts;
 	const auto lowered = StringUtil::Lower(uri);
 
 	enum class CloudProvider { LOCAL, S3, R2, GCS, AZURE };
