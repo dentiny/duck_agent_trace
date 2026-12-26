@@ -1,5 +1,5 @@
 # name: test/sql/trace_subscriptions.test
-# description: Test multi-subscription CRUD with STRUCT configs, partial update, auto-migration, validation, and watermark isolation
+# description: Test multi-subscription CRUD with STRUCT configs, partial update, auto-migration, validation, and state isolation
 # group: [sql]
 
 require agent_trace
@@ -28,11 +28,11 @@ FROM agent_trace_subscribe(
     state_catalog := 'sub_state',
     name := 'team_codex',
     source := {'root_dir': 'test/data/traces/.codex/sessions', 'harness': 'codex'},
-    lance := {'uri': 's3://team-bucket/codex.lance', 'max_steps_per_segment': 50},
+    lance := {'uri': '{TEST_DIR}/codex.lance', 'max_steps_per_segment': 50},
     poll_interval_ms := 2000
 );
 ----
-team_codex	codex	s3://team-bucket/codex.lance	NULL	2000	50	NULL
+team_codex	codex	{TEST_DIR}/codex.lance	NULL	2000	50	NULL
 
 # Partial update via agent_trace_update_subscription preserves untouched fields in source/lance
 query TTTTIII
@@ -65,66 +65,54 @@ FROM agent_trace_subscriptions(state_catalog := 'sub_state')
 ORDER BY name;
 ----
 local_all	NULL	{TEST_DIR}/all.lance	1000
-team_codex	codex	s3://team-bucket/codex.lance	2000
+team_codex	codex	{TEST_DIR}/codex.lance	2000
 
-# Per-subscription watermark isolation: committing local_all does not advance team_codex
-query I
-SELECT count(*)
-FROM read_agent_trace_deltas(
-    state_catalog := 'sub_state',
-    subscription := 'local_all',
-    root_dir := 'test/data/traces',
-    commit := true
-);
+# Per-subscription watermark & cursor isolation: syncing local_all does not advance team_codex
+query II
+SELECT lines_read, segments_written
+FROM agent_trace_sync_once(state_catalog := 'sub_state', subscription := 'local_all');
 ----
-7
+7	4
 
-query I
-SELECT count(*)
-FROM read_agent_trace_deltas(
-    state_catalog := 'sub_state',
-    subscription := 'local_all',
-    root_dir := 'test/data/traces',
-    commit := true
-);
+query II
+SELECT lines_read, segments_written
+FROM agent_trace_sync_once(state_catalog := 'sub_state', subscription := 'local_all');
 ----
-0
+0	0
 
-query I
-SELECT count(*)
-FROM read_agent_trace_deltas(
-    state_catalog := 'sub_state',
-    subscription := 'team_codex',
-    root_dir := 'test/data/traces/.codex/sessions',
-    harness := 'codex',
-    commit := true
-);
+query II
+SELECT lines_read, segments_written
+FROM agent_trace_sync_once(state_catalog := 'sub_state', subscription := 'team_codex');
 ----
-2
+2	1
 
-# Unsubscribe without purge_state keeps watermarks
+# Unsubscribe without purge_state keeps watermarks and session cursors
 query TTII
 SELECT name, removed, watermarks_purged, cursors_purged
 FROM agent_trace_unsubscribe(state_catalog := 'sub_state', name := 'team_codex', purge_state := false);
 ----
 team_codex	true	0	0
 
-query I
-SELECT count(*) FROM sub_state.agent_trace_state.file_watermarks WHERE subscription_name = 'team_codex';
+query II
+SELECT
+    (SELECT count(*) FROM sub_state.agent_trace_state.file_watermarks WHERE subscription_name = 'team_codex'),
+    (SELECT count(*) FROM sub_state.agent_trace_state.session_cursors WHERE subscription_name = 'team_codex');
 ----
-1
+1	1
 
-# Unsubscribe with purge_state := true deletes subscription AND its scoped watermarks
+# Unsubscribe with purge_state := true deletes subscription AND its scoped watermarks & session cursors
 query TTII
 SELECT name, removed, watermarks_purged, cursors_purged
 FROM agent_trace_unsubscribe(state_catalog := 'sub_state', name := 'local_all', purge_state := true);
 ----
-local_all	true	4	0
+local_all	true	4	4
 
-query I
-SELECT count(*) FROM sub_state.agent_trace_state.file_watermarks WHERE subscription_name = 'local_all';
+query II
+SELECT
+    (SELECT count(*) FROM sub_state.agent_trace_state.file_watermarks WHERE subscription_name = 'local_all'),
+    (SELECT count(*) FROM sub_state.agent_trace_state.session_cursors WHERE subscription_name = 'local_all');
 ----
-0
+0	0
 
 # Validation errors
 statement error
