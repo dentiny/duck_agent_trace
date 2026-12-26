@@ -102,6 +102,27 @@ typedef struct AgentTraceCompactionReport {
 	uint64_t lance_version;
 } AgentTraceCompactionReport;
 
+typedef struct AgentTraceUiDatasetTarget {
+	AgentTraceStr name;
+	AgentTraceStr lance_uri;
+	AgentTraceStr harness;
+	AgentTraceStr filepath;
+	const AgentTraceKV *storage_options;
+	size_t storage_options_len;
+} AgentTraceUiDatasetTarget;
+
+typedef struct AgentTraceUiStartRequest {
+	AgentTraceStr host;
+	uint16_t port;
+	const AgentTraceUiDatasetTarget *datasets;
+	size_t datasets_len;
+} AgentTraceUiStartRequest;
+
+typedef struct AgentTraceUiStartResult {
+	void *handle;
+	uint16_t bound_port;
+} AgentTraceUiStartResult;
+
 // Returns a NUL-terminated UTF-8 crate version string (free via agent_trace_ffi_free_string).
 char *agent_trace_ffi_version(void);
 
@@ -117,6 +138,10 @@ int32_t agent_trace_ffi_dataset_stats(const AgentTraceLanceTargetRequest *req, A
 
 int32_t agent_trace_ffi_compact_dataset(const AgentTraceCompactRequest *req, AgentTraceCompactionReport *out_result,
                                         char **out_error);
+
+int32_t agent_trace_ffi_ui_start(const AgentTraceUiStartRequest *req, AgentTraceUiStartResult *out_result,
+                                 char **out_error);
+void agent_trace_ffi_ui_stop(void *handle);
 
 void agent_trace_ffi_free_string(char *ptr);
 

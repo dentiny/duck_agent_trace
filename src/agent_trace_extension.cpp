@@ -6,6 +6,7 @@
 #include "schema_migration.hpp"
 #include "trace_subscription.hpp"
 #include "trace_sync.hpp"
+#include "trace_ui.hpp"
 #include "trace_worker.hpp"
 
 namespace duckdb {
@@ -17,6 +18,7 @@ void LoadInternal(ExtensionLoader &loader) {
 	RegisterSchemaMigration(loader);
 	RegisterTraceSubscriptions(loader);
 	RegisterTraceSync(loader);
+	RegisterTraceUi(loader);
 	RegisterTraceWorker(loader);
 	loader.SetDescription("Collect, normalize, and sync continuous coding-agent trajectories into Lance and DuckDB.");
 }

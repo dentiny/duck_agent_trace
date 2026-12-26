@@ -2,9 +2,10 @@
 
 pub mod ffi_types;
 pub mod lance_engine;
+pub mod ui_server;
 
 use std::collections::HashMap;
-use std::ffi::{c_char, CString};
+use std::ffi::{c_char, c_void, CString};
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 use std::slice;
@@ -15,9 +16,11 @@ use agent_trace_tail::FileWatermarkState;
 use crate::ffi_types::{
     AgentTraceCompactRequest, AgentTraceCompactionReport, AgentTraceDatasetStats, AgentTraceKV,
     AgentTraceLanceTargetRequest, AgentTraceSessionCursor, AgentTraceStr,
-    AgentTraceSyncLanceRequest, AgentTraceSyncLanceResult, AgentTraceWatermark, SyncLanceOwner,
+    AgentTraceSyncLanceRequest, AgentTraceSyncLanceResult, AgentTraceUiDatasetTarget,
+    AgentTraceUiStartRequest, AgentTraceUiStartResult, AgentTraceWatermark, SyncLanceOwner,
 };
 use crate::lance_engine::SyncLanceParams;
+use crate::ui_server::{start_ui_server, UiDatasetConfig, UiServerHandle};
 
 unsafe fn write_error(out_error: *mut *mut c_char, message: &str) {
     if !out_error.is_null() {
@@ -277,6 +280,80 @@ pub unsafe extern "C" fn agent_trace_ffi_compact_dataset(
     }
 }
 
+unsafe fn parse_ui_datasets(
+    ptr: *const AgentTraceUiDatasetTarget,
+    len: usize,
+) -> Result<Vec<UiDatasetConfig>, String> {
+    let slice = if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        // SAFETY: Caller guarantees `ptr` points to `len` readable dataset targets.
+        unsafe { slice::from_raw_parts(ptr, len) }
+    };
+    slice
+        .iter()
+        .map(|d| {
+            // SAFETY: Caller guarantees all string/KV views in `d` are valid for this call.
+            unsafe {
+                let target =
+                    parse_lance_target(d.lance_uri, d.storage_options, d.storage_options_len)?;
+                let name = d
+                    .name
+                    .as_opt_non_empty()?
+                    .map_or_else(|| target.uri.clone(), str::to_owned);
+                Ok(UiDatasetConfig {
+                    name,
+                    target,
+                    harness: d.harness.as_opt_non_empty()?.map(str::to_owned),
+                    filepath: d.filepath.as_opt_non_empty()?.map(str::to_owned),
+                })
+            }
+        })
+        .collect()
+}
+
+/// Start the embedded Harbor Trajectory Viewer + Lance Data Viewer HTTP server.
+///
+/// # Safety
+/// `req` must point to a valid [`AgentTraceUiStartRequest`] and `out_result` must be writable.
+/// Free `out_result->handle` via [`agent_trace_ffi_ui_stop`] and `*out_error` via
+/// [`agent_trace_ffi_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn agent_trace_ffi_ui_start(
+    req: *const AgentTraceUiStartRequest,
+    out_result: *mut AgentTraceUiStartResult,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    // SAFETY: Output pointer validity is part of this C-ABI contract.
+    unsafe {
+        run_ffi_value(out_result, out_error, || {
+            let req = req
+                .as_ref()
+                .ok_or_else(|| "request pointer must not be NULL".to_owned())?;
+            let host = req.host.as_str()?;
+            let datasets = parse_ui_datasets(req.datasets, req.datasets_len)?;
+            let (handle, bound_port) = start_ui_server(host, req.port, datasets)?;
+            Ok(AgentTraceUiStartResult {
+                handle: Box::into_raw(handle).cast::<c_void>(),
+                bound_port,
+            })
+        })
+    }
+}
+
+/// Stop and free a viewer server handle returned by [`agent_trace_ffi_ui_start`].
+///
+/// # Safety
+/// `handle` must be `NULL` or a pointer returned by [`agent_trace_ffi_ui_start`].
+#[no_mangle]
+pub unsafe extern "C" fn agent_trace_ffi_ui_stop(handle: *mut c_void) {
+    if !handle.is_null() {
+        // SAFETY: `handle` was created via `Box::into_raw(Box<UiServerHandle>)`.
+        let mut boxed = unsafe { Box::from_raw(handle.cast::<UiServerHandle>()) };
+        boxed.stop();
+    }
+}
+
 /// Free a UTF-8 C string returned by `agent_trace_ffi_version` or as `*out_error`.
 ///
 /// # Safety
@@ -488,5 +565,126 @@ mod tests {
             assert_eq!(cur.session_id.as_str().unwrap(), target_uuid);
             agent_trace_ffi_free_sync_lance_result(out);
         }
+    }
+
+    fn http_get(port: u16, path: &str) -> (u16, String) {
+        use std::io::Read;
+        use std::net::TcpStream;
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let req =
+            format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        stream.read_to_string(&mut resp).unwrap();
+        let (head, body) = resp.split_once("\r\n\r\n").unwrap();
+        let status: u16 = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        (status, body.to_owned())
+    }
+
+    #[test]
+    fn embedded_ui_server_serves_trajectories_and_lance_inspector() {
+        let (dir, trace_dir, _log_file) = create_sample_trace_dir();
+        let lance_path = dir.path().join("ui_test.lance");
+        let lance_uri = lance_path.to_str().unwrap();
+
+        let sync_req = AgentTraceSyncLanceRequest {
+            filepath: AgentTraceStr::from_str_ref(trace_dir.to_str().unwrap()),
+            harness: AgentTraceStr::from_str_ref("claude-code"),
+            home_dir: AgentTraceStr::empty(),
+            lance_uri: AgentTraceStr::from_str_ref(lance_uri),
+            storage_options: ptr::null(),
+            storage_options_len: 0,
+            user_id: AgentTraceStr::from_str_ref("alice"),
+            max_steps_per_segment: 100,
+            compact_min_fragments: AgentTraceOpt::default(),
+            watermarks: ptr::null(),
+            watermarks_len: 0,
+            cursors: ptr::null(),
+            cursors_len: 0,
+        };
+        let (mut sync_out, mut err) = (ptr::null_mut(), ptr::null_mut());
+        assert_eq!(
+            unsafe {
+                agent_trace_ffi_sync_lance(&raw const sync_req, &raw mut sync_out, &raw mut err)
+            },
+            0
+        );
+        unsafe { agent_trace_ffi_free_sync_lance_result(sync_out) };
+
+        let ds = AgentTraceUiDatasetTarget {
+            name: AgentTraceStr::from_str_ref("test-traces"),
+            lance_uri: AgentTraceStr::from_str_ref(lance_uri),
+            harness: AgentTraceStr::from_str_ref("claude-code"),
+            filepath: AgentTraceStr::from_str_ref(trace_dir.to_str().unwrap()),
+            storage_options: ptr::null(),
+            storage_options_len: 0,
+        };
+        let ui_req = AgentTraceUiStartRequest {
+            host: AgentTraceStr::from_str_ref("127.0.0.1"),
+            port: 0,
+            datasets: &raw const ds,
+            datasets_len: 1,
+        };
+        let mut started = AgentTraceUiStartResult {
+            handle: ptr::null_mut(),
+            bound_port: 0,
+        };
+        assert_eq!(
+            unsafe { agent_trace_ffi_ui_start(&raw const ui_req, &raw mut started, &raw mut err) },
+            0
+        );
+        assert!(!started.handle.is_null());
+        assert!(started.bound_port > 0);
+
+        let (status, html) = http_get(started.bound_port, "/");
+        assert_eq!(status, 200);
+        assert!(html.contains("Agent Trace Viewer"));
+
+        let (status, body) = http_get(started.bound_port, "/api/datasets");
+        assert_eq!(status, 200);
+        let ds_json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(ds_json["datasets"][0]["name"], "test-traces");
+        assert_eq!(ds_json["datasets"][0]["exists"], true);
+        assert_eq!(ds_json["datasets"][0]["row_count"], 1);
+
+        let (status, body) = http_get(started.bound_port, "/api/datasets/0/sessions");
+        assert_eq!(status, 200);
+        let sessions_json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(sessions_json["sessions"].as_array().unwrap().len(), 1);
+        let session_id = sessions_json["sessions"][0]["session_id"].as_str().unwrap();
+
+        let (status, body) = http_get(
+            started.bound_port,
+            &format!("/api/datasets/0/sessions/{session_id}?harness=claude-code"),
+        );
+        assert_eq!(status, 200);
+        let detail_json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(detail_json["steps"].as_array().unwrap().len(), 2);
+
+        let (status, body) = http_get(started.bound_port, "/api/datasets/0/lance/overview");
+        assert_eq!(status, 200);
+        let ov_json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(ov_json["row_count"], 1);
+        assert_eq!(ov_json["fragment_count"], 1);
+        assert!(!ov_json["schema"].as_array().unwrap().is_empty());
+
+        let (status, body) = http_get(
+            started.bound_port,
+            "/api/datasets/0/lance/rows?offset=0&limit=10",
+        );
+        assert_eq!(status, 200);
+        let rows_json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(rows_json["rows"].as_array().unwrap().len(), 1);
+
+        unsafe { agent_trace_ffi_ui_stop(started.handle) };
     }
 }

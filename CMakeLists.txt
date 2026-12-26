@@ -43,7 +43,8 @@ file(
   "${AGENT_TRACE_RUST_DIR}/Cargo.toml"
   "${AGENT_TRACE_RUST_DIR}/Cargo.lock"
   "${AGENT_TRACE_RUST_DIR}/src/*.rs"
-  "${AGENT_TRACE_RUST_DIR}/include/*.h")
+  "${AGENT_TRACE_RUST_DIR}/include/*.h"
+  "${AGENT_TRACE_RUST_DIR}/ui/*")
 
 add_custom_command(
   OUTPUT "${AGENT_TRACE_RUST_LIB}"
@@ -205,6 +206,7 @@ set(EXTENSION_SOURCES
     src/trace_state_store.cpp
     src/trace_subscription.cpp
     src/trace_sync.cpp
+    src/trace_ui.cpp
     src/trace_utils.cpp
     src/trace_worker.cpp)
 

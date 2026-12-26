@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Harbor · Agent Trace Viewer</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <div class="harbor-shell">
+    <header class="harbor-topbar">
+      <div class="topbar-left">
+        <a href="#sessions" id="brand-home" class="harbor-brand">⚓ Harbor</a>
+        <nav class="topbar-nav" aria-label="Primary view">
+          <button type="button" id="nav-trajectories" class="topbar-tab active">Trajectories</button>
+          <button type="button" id="nav-lance" class="topbar-tab">Lance Storage</button>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        <select id="dataset-select" class="topbar-select" aria-label="Select Lance dataset"></select>
+        <span id="dataset-mode-pill" class="harbor-mode-pill">Loading…</span>
+        <button type="button" id="autorefresh-btn" class="topbar-btn" title="Auto-refresh every 5s">Auto: Off</button>
+        <button type="button" id="refresh-btn" class="topbar-btn">↻ Refresh</button>
+      </div>
+    </header>
+
+    <div id="banner" class="harbor-error-wrap hidden" role="alert">
+      <div id="banner-text" class="harbor-error"></div>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- TRAJECTORY VIEWER: Level 1 — Harbor Sessions Catalog             -->
+    <!-- ================================================================ -->
+    <main id="view-sessions" class="harbor-page">
+      <nav class="harbor-breadcrumb" aria-label="Breadcrumb">
+        <span>Sessions</span>
+        <span class="crumb-sep">›</span>
+        <span id="sessions-ds-crumb">—</span>
+      </nav>
+
+      <div class="harbor-heading">
+        <div>
+          <h1>Sessions</h1>
+          <p class="harbor-subtitle">Browse and inspect ATIF-v1.8 coding-agent trajectories stored in Lance</p>
+        </div>
+        <button type="button" id="sessions-refresh-btn">↻ Refresh</button>
+      </div>
+
+      <section id="sessions-metrics" class="harbor-metrics" aria-label="Dataset session metrics"></section>
+
+      <section class="harbor-toolbar" aria-label="Session filters">
+        <div class="harbor-search">
+          <span aria-hidden="true">⌕</span>
+          <input id="session-search" type="search" placeholder="Search sessions, harnesses, models, repos, workspaces…" />
+        </div>
+        <div class="harbor-filter-bar">
+          <select id="harness-filter" aria-label="Filter by harness">
+            <option value="all">All harnesses</option>
+          </select>
+          <select id="model-filter" aria-label="Filter by model">
+            <option value="all">All models</option>
+          </select>
+          <button type="button" id="filter-reset-btn" class="harbor-clear">Reset</button>
+        </div>
+      </section>
+
+      <div class="harbor-table-scroll">
+        <table class="harbor-table" id="sessions-table">
+          <thead>
+            <tr>
+              <th>Session ID</th>
+              <th>Harness</th>
+              <th>Models</th>
+              <th>Steps</th>
+              <th>Segments</th>
+              <th>Input Tokens</th>
+              <th>Output Tokens</th>
+              <th>Cost USD</th>
+              <th>Last Activity</th>
+            </tr>
+          </thead>
+          <tbody id="sessions-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="harbor-pagination">
+        <span id="sessions-count-label">0 sessions</span>
+        <label>
+          Rows per page
+          <select id="sessions-page-size">
+            <option value="25" selected>25</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+        </label>
+        <span id="sessions-page-label">Page 1 of 1</span>
+        <button type="button" id="sessions-prev-btn">‹</button>
+        <button type="button" id="sessions-next-btn">›</button>
+      </div>
+    </main>
+
+    <!-- ================================================================ -->
+    <!-- TRAJECTORY VIEWER: Level 2 — Harbor ATIF Trajectory Detail       -->
+    <!-- ================================================================ -->
+    <section id="view-atif" class="atif-viewer hidden" aria-label="ATIF trajectory viewer">
+      <nav class="harbor-breadcrumb" aria-label="Breadcrumb">
+        <a href="#sessions" id="back-to-sessions">Sessions</a>
+        <span class="crumb-sep">›</span>
+        <span id="atif-ds-crumb">—</span>
+        <span class="crumb-sep">›</span>
+        <span id="atif-session-crumb">—</span>
+      </nav>
+
+      <header class="atif-heading">
+        <div class="atif-heading-left">
+          <p id="atif-eyebrow" class="atif-meta atif-eyebrow">ATIF-v1.8 trajectory</p>
+          <div class="atif-title-row">
+            <h1 id="atif-title">—</h1>
+            <button type="button" id="copy-session-id" class="btn-compact">Copy ID</button>
+          </div>
+          <p id="atif-meta" class="atif-meta"></p>
+        </div>
+
+        <nav class="atif-nav-buttons" aria-label="Session navigation">
+          <button type="button" id="prev-session-btn">← Previous session</button>
+          <button type="button" id="next-session-btn">Next session →</button>
+        </nav>
+      </header>
+
+      <div class="atif-tabs" role="tablist" aria-label="Trajectory view">
+        <button type="button" role="tab" id="atif-tab-trajectory" aria-selected="true">Trajectory</button>
+        <button type="button" role="tab" id="atif-tab-json" aria-selected="false">JSON</button>
+      </div>
+
+      <div id="atif-trajectory-panel">
+        <div class="atif-summary">
+          <div>
+            <h2>Trajectory</h2>
+            <p id="atif-summary-stats"></p>
+          </div>
+          <div class="atif-summary-controls">
+            <select id="role-filter" aria-label="Filter by role">
+              <option value="all">All roles</option>
+              <option value="user">User</option>
+              <option value="agent">Agent</option>
+              <option value="system">System</option>
+            </select>
+            <input id="step-search" type="search" class="step-search-input" placeholder="Filter steps…" />
+            <button type="button" id="toggle-expand-btn">Expand all</button>
+          </div>
+        </div>
+
+        <nav id="atif-step-nav" class="atif-step-navigation" aria-label="Step navigation"></nav>
+
+        <ol id="atif-steps" class="atif-steps" aria-label="Trajectory steps"></ol>
+      </div>
+
+      <div id="atif-json-panel" class="hidden">
+        <div id="raw-segments-list"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- LANCE STORAGE VIEWER                                             -->
+    <!-- ================================================================ -->
+    <main id="view-lance" class="harbor-page hidden" aria-label="Lance storage viewer">
+      <nav class="harbor-breadcrumb" aria-label="Breadcrumb">
+        <span>Lance Storage</span>
+        <span class="crumb-sep">›</span>
+        <span id="lance-ds-crumb">—</span>
+      </nav>
+
+      <div class="harbor-heading">
+        <div>
+          <h1 id="lance-uri-title">Lance Dataset</h1>
+          <p class="harbor-subtitle">Inspect versions, time-travel snapshots, Arrow schema, fragments, and raw rows</p>
+        </div>
+        <div id="lance-version-strip" class="version-strip" aria-label="Dataset versions"></div>
+      </div>
+
+      <section id="lance-metrics" class="harbor-metrics" aria-label="Lance storage metrics"></section>
+
+      <div class="harbor-tabs" role="tablist" aria-label="Lance inspection tabs">
+        <button type="button" role="tab" class="lance-tab active" data-lance-tab="rows" aria-selected="true">Rows</button>
+        <button type="button" role="tab" class="lance-tab" data-lance-tab="fragments" aria-selected="false">Fragments &amp; Files</button>
+        <button type="button" role="tab" class="lance-tab" data-lance-tab="schema" aria-selected="false">Schema &amp; Versions</button>
+      </div>
+
+      <!-- Rows -->
+      <div id="lance-rows-panel" class="lance-panel">
+        <div class="harbor-toolbar lance-rows-bar">
+          <span id="rows-range-label" class="muted-text">Showing 0 rows · click any cell to inspect</span>
+          <div class="pager-controls">
+            <button type="button" id="rows-prev-btn">‹ Previous</button>
+            <button type="button" id="rows-next-btn">Next ›</button>
+          </div>
+        </div>
+        <div class="lance-rows-layout">
+          <div class="harbor-table-scroll lance-rows-scroll">
+            <table class="harbor-table" id="lance-rows-table"></table>
+          </div>
+          <aside id="cell-inspector" class="cell-inspector hidden">
+            <div class="inspector-head">
+              <div>
+                <div id="inspector-col-name" class="inspector-col"></div>
+                <div id="inspector-row-meta" class="muted-text"></div>
+              </div>
+              <div class="inspector-actions">
+                <button type="button" id="insp-trajectory-btn" class="btn-compact hidden" data-insp-mode="trajectory">Trajectory</button>
+                <button type="button" class="btn-compact active" data-insp-mode="json">JSON</button>
+                <button type="button" class="btn-compact" data-insp-mode="markdown">Markdown</button>
+                <button type="button" class="btn-compact" data-insp-mode="raw">Raw</button>
+                <button type="button" id="inspector-copy-btn" class="btn-compact">Copy</button>
+                <button type="button" id="inspector-close-btn" class="btn-compact">✕</button>
+              </div>
+            </div>
+            <div id="inspector-body" class="inspector-body"></div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- Fragments -->
+      <div id="lance-fragments-panel" class="lance-panel hidden">
+        <div id="fragments-list" class="fragments-grid"></div>
+      </div>
+
+      <!-- Schema & Versions -->
+      <div id="lance-schema-panel" class="lance-panel hidden">
+        <div class="schema-two-col">
+          <div class="harbor-table-scroll schema-box">
+            <div class="box-title">Arrow Schema</div>
+            <table class="harbor-table" id="lance-schema-table"></table>
+          </div>
+          <div class="harbor-table-scroll schema-box">
+            <div class="box-title">Version History</div>
+            <table class="harbor-table" id="lance-versions-table"></table>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
