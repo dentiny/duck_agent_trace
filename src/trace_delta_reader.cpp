@@ -1,10 +1,10 @@
 #include "trace_delta_reader.hpp"
 
 #include "agent_trace_embedded_queries.hpp"
+#include "agent_trace_ffi.h"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/file_system.hpp"
 #include "duckdb/common/string_util.hpp"
-#include "duckdb/common/unordered_map.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/connection.hpp"
@@ -14,14 +14,16 @@
 #include "duckdb/main/query_result.hpp"
 #include "duckdb/parser/keyword_helper.hpp"
 #include "duckdb/transaction/transaction_context.hpp"
-#include "trace_discovery.hpp"
-#include "trace_harness_factory.hpp"
+#include "rust_ffi.hpp"
 #include "trace_utils.hpp"
 
 #include <string_view>
 #include <utility>
 
 namespace duckdb {
+
+using namespace duckdb_yyjson; // NOLINT(google-build-using-namespace)
+
 namespace {
 
 struct ReadDeltasBindData : public TableFunctionData {
@@ -65,14 +67,14 @@ string RenderCatalogSql(std::string_view sql_template, const Identifier &catalog
 	                           KeywordHelper::WriteOptionallyQuoted(catalog.GetIdentifierName()));
 }
 
-unordered_map<string, FileWatermarkState> LoadFileWatermarks(ClientContext &context, const Identifier &state_catalog) {
+vector<FileWatermarkState> LoadFileWatermarks(ClientContext &context, const Identifier &state_catalog) {
 	auto conn = Connection::CreateInternal(context);
 	auto result = conn.Query(RenderCatalogSql(AGENT_TRACE_SQL_LOAD_FILE_WATERMARKS, state_catalog));
 	if (result->HasError()) {
 		result->ThrowError();
 	}
 
-	unordered_map<string, FileWatermarkState> watermarks;
+	vector<FileWatermarkState> watermarks;
 	while (auto chunk = result->Fetch()) {
 		for (idx_t row = 0; row < chunk->size(); row++) {
 			FileWatermarkState wm;
@@ -85,7 +87,7 @@ unordered_map<string, FileWatermarkState> LoadFileWatermarks(ClientContext &cont
 			wm.prefix_4k_sha256 = StringValue::Get(chunk->GetValue(6, row));
 			wm.last_mtime_ns = BigIntValue::Get(chunk->GetValue(7, row));
 			wm.last_size = BigIntValue::Get(chunk->GetValue(8, row));
-			watermarks[wm.file_key] = std::move(wm);
+			watermarks.push_back(std::move(wm));
 		}
 	}
 	return watermarks;
@@ -197,19 +199,73 @@ TraceDeltaBatch ReadTraceDeltas(ClientContext &context, const Identifier &state_
 	}
 
 	auto &fs = FileSystem::GetFileSystem(context);
-	const auto streams = DiscoverTraceStreams(context, root_dir, harness_filter);
+	const string expanded_root = root_dir.empty() ? "" : fs.ExpandPath(root_dir);
+	const string home_dir = fs.GetHomeDirectory();
 	const auto existing_watermarks = LoadFileWatermarks(context, state_catalog);
 
-	unordered_map<string, unique_ptr<TraceHarness>> harnesses;
+	YyJsonMutDoc req_doc(yyjson_mut_doc_new(nullptr));
+	yyjson_mut_val *root = yyjson_mut_obj(req_doc.get());
+	JsonAddOptString(req_doc.get(), root, "root_dir", expanded_root);
+	JsonAddOptString(req_doc.get(), root, "harness", harness_filter);
+	JsonAddOptString(req_doc.get(), root, "home_dir", home_dir);
+
+	yyjson_mut_val *wm_arr = yyjson_mut_arr(req_doc.get());
+	for (const auto &wm : existing_watermarks) {
+		yyjson_mut_val *obj = yyjson_mut_obj(req_doc.get());
+		JsonAddString(req_doc.get(), obj, "file_key", wm.file_key);
+		JsonAddString(req_doc.get(), obj, "harness", wm.harness);
+		JsonAddString(req_doc.get(), obj, "session_id", wm.session_id);
+		yyjson_mut_obj_add_uint(req_doc.get(), obj, "generation", static_cast<uint64_t>(wm.generation));
+		yyjson_mut_obj_add_uint(req_doc.get(), obj, "acked_offset", static_cast<uint64_t>(wm.acked_offset));
+		JsonAddOptString(req_doc.get(), obj, "cursor_token", wm.cursor_token);
+		JsonAddOptString(req_doc.get(), obj, "prefix_4k_sha256", wm.prefix_4k_sha256);
+		yyjson_mut_obj_add_sint(req_doc.get(), obj, "last_mtime_ns", wm.last_mtime_ns);
+		yyjson_mut_obj_add_uint(req_doc.get(), obj, "last_size", static_cast<uint64_t>(wm.last_size));
+		yyjson_mut_arr_append(wm_arr, obj);
+	}
+	yyjson_mut_obj_add_val(req_doc.get(), root, "watermarks", wm_arr);
+	yyjson_mut_doc_set_root(req_doc.get(), root);
+
+	yyjson_val *ok = nullptr;
+	auto resp_doc = CallRustFfi(agent_trace_ffi_read_deltas, WriteJsonMutDoc(req_doc.get()), ok);
+
 	TraceDeltaBatch batch;
-	for (const auto &stream : streams) {
-		auto &harness = harnesses[stream.harness];
-		if (!harness) {
-			harness = TraceHarnessFactory::Create(stream.harness);
+	if (yyjson_val *lines_arr = yyjson_obj_get(ok, "lines"); lines_arr && yyjson_is_arr(lines_arr)) {
+		batch.lines.reserve(yyjson_arr_size(lines_arr));
+		size_t idx = 0;
+		size_t max = 0;
+		yyjson_val *item = nullptr;
+		yyjson_arr_foreach(lines_arr, idx, max, item) {
+			TraceDeltaLine line;
+			line.file_key = JsonGetString(item, "file_key");
+			line.harness = JsonGetString(item, "harness");
+			line.session_id = JsonGetString(item, "session_id");
+			line.generation = JsonGetInt64(item, "generation", 1);
+			line.line_offset = JsonGetInt64(item, "line_offset");
+			line.line_bytes = JsonGetInt64(item, "line_bytes");
+			line.line = JsonGetString(item, "line");
+			batch.lines.push_back(std::move(line));
 		}
-		const auto it = existing_watermarks.find(stream.file_key);
-		const FileWatermarkState *existing = (it != existing_watermarks.end()) ? &it->second : nullptr;
-		harness->ReadDelta(fs, stream, existing, batch);
+	}
+
+	if (yyjson_val *wms_arr = yyjson_obj_get(ok, "updated_watermarks"); wms_arr && yyjson_is_arr(wms_arr)) {
+		batch.updated_watermarks.reserve(yyjson_arr_size(wms_arr));
+		size_t idx = 0;
+		size_t max = 0;
+		yyjson_val *item = nullptr;
+		yyjson_arr_foreach(wms_arr, idx, max, item) {
+			FileWatermarkState wm;
+			wm.file_key = JsonGetString(item, "file_key");
+			wm.harness = JsonGetString(item, "harness");
+			wm.session_id = JsonGetString(item, "session_id");
+			wm.generation = JsonGetInt64(item, "generation", 1);
+			wm.acked_offset = JsonGetInt64(item, "acked_offset");
+			wm.cursor_token = JsonGetString(item, "cursor_token");
+			wm.prefix_4k_sha256 = JsonGetString(item, "prefix_4k_sha256");
+			wm.last_mtime_ns = JsonGetInt64(item, "last_mtime_ns");
+			wm.last_size = JsonGetInt64(item, "last_size");
+			batch.updated_watermarks.push_back(std::move(wm));
+		}
 	}
 
 	if (commit_watermarks) {
