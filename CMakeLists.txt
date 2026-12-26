@@ -15,8 +15,24 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Build the Rust FFI staticlib (`agent-trace-tail` + `agent-trace-core` +
 # `agent-trace-lance`).
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
+set(PROTOC_HINTS)
+foreach(triplet_var VCPKG_HOST_TRIPLET VCPKG_TARGET_TRIPLET)
+  if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED ${triplet_var})
+    list(APPEND PROTOC_HINTS
+         "${VCPKG_INSTALLED_DIR}/${${triplet_var}}/tools/protobuf")
+  endif()
+endforeach()
+find_program(PROTOC_EXECUTABLE protoc HINTS ${PROTOC_HINTS} REQUIRED)
+
 set(AGENT_TRACE_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rust/agent_trace_ffi")
 set(AGENT_TRACE_CARGO_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/cargo-target")
+set(AGENT_TRACE_RUST_LIB_DIR "${AGENT_TRACE_CARGO_TARGET_DIR}")
+set(AGENT_TRACE_RUST_TARGET_FLAG)
+if(DEFINED Rust_CARGO_TARGET AND NOT "${Rust_CARGO_TARGET}" STREQUAL "")
+  set(AGENT_TRACE_RUST_TARGET_FLAG "--target=${Rust_CARGO_TARGET}")
+  set(AGENT_TRACE_RUST_LIB_DIR
+      "${AGENT_TRACE_RUST_LIB_DIR}/${Rust_CARGO_TARGET}")
+endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
   set(AGENT_TRACE_CARGO_PROFILE "debug")
@@ -28,11 +44,11 @@ endif()
 
 if(WIN32)
   set(AGENT_TRACE_RUST_LIB
-      "${AGENT_TRACE_CARGO_TARGET_DIR}/${AGENT_TRACE_CARGO_PROFILE}/agent_trace_ffi.lib"
+      "${AGENT_TRACE_RUST_LIB_DIR}/${AGENT_TRACE_CARGO_PROFILE}/agent_trace_ffi.lib"
   )
 else()
   set(AGENT_TRACE_RUST_LIB
-      "${AGENT_TRACE_CARGO_TARGET_DIR}/${AGENT_TRACE_CARGO_PROFILE}/libagent_trace_ffi.a"
+      "${AGENT_TRACE_RUST_LIB_DIR}/${AGENT_TRACE_CARGO_PROFILE}/libagent_trace_ffi.a"
   )
 endif()
 
@@ -50,7 +66,8 @@ add_custom_command(
   OUTPUT "${AGENT_TRACE_RUST_LIB}"
   COMMAND
     ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${AGENT_TRACE_CARGO_TARGET_DIR}"
-    "${CARGO_EXECUTABLE}" build --lib ${AGENT_TRACE_CARGO_FLAGS} --manifest-path
+    "PROTOC=${PROTOC_EXECUTABLE}" "${CARGO_EXECUTABLE}" build --locked --lib
+    ${AGENT_TRACE_CARGO_FLAGS} ${AGENT_TRACE_RUST_TARGET_FLAG} --manifest-path
     "${AGENT_TRACE_RUST_DIR}/Cargo.toml"
   DEPENDS ${AGENT_TRACE_RUST_SOURCES}
   WORKING_DIRECTORY "${AGENT_TRACE_RUST_DIR}"
@@ -62,8 +79,14 @@ add_custom_target(agent_trace_ffi_build DEPENDS "${AGENT_TRACE_RUST_LIB}")
 
 set(AGENT_TRACE_RUST_SYS_LIBS "")
 if(APPLE)
-  list(APPEND AGENT_TRACE_RUST_SYS_LIBS "-framework Security"
-       "-framework SystemConfiguration" "-framework CoreFoundation" iconv)
+  list(
+    APPEND
+    AGENT_TRACE_RUST_SYS_LIBS
+    "-framework Security"
+    "-framework SystemConfiguration"
+    "-framework CoreFoundation"
+    iconv
+    resolv)
 elseif(WIN32)
   list(
     APPEND
@@ -74,7 +97,7 @@ elseif(WIN32)
     ntdll
     advapi32)
 else()
-  list(APPEND AGENT_TRACE_RUST_SYS_LIBS pthread dl m)
+  list(APPEND AGENT_TRACE_RUST_SYS_LIBS pthread dl m resolv)
 endif()
 
 # Embed paired roll-forward / rollback migration SQL files for duck_schema.
