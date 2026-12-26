@@ -12,6 +12,12 @@ use agent_trace_tail::{
     ReadOptions, TraceDeltaLine,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SessionKey {
+    harness: String,
+    session_id: String,
+}
+
 #[derive(Debug)]
 pub struct NormalizedStepRow {
     pub file_key: String,
@@ -73,6 +79,7 @@ pub fn handle_read_deltas(
     let streams = discover_streams(root_dir.map(Path::new), harness, home_dir.map(Path::new))
         .map_err(|e| e.to_string())?;
 
+    // file_key -> last committed file watermark state
     let wm_map: HashMap<String, FileWatermarkState> = watermarks
         .into_iter()
         .map(|wm| (wm.file_key.clone(), wm))
@@ -91,8 +98,10 @@ pub fn handle_read_deltas(
 /// # Errors
 /// Returns an error string if ATIF JSON serialization fails.
 pub fn handle_normalize_deltas(lines: &[TraceDeltaLine]) -> Result<NormalizeBatch, String> {
+    // harness name -> lazily-created TraceNormalizer for that harness
     let mut normalizers: HashMap<String, Box<dyn TraceNormalizer>> = HashMap::new();
-    let mut per_session_seq: HashMap<(String, String), i64> = HashMap::new();
+    // session identity -> last assigned 1-based ATIF step_id within this batch
+    let mut per_session_seq: HashMap<SessionKey, i64> = HashMap::new();
     let mut steps = Vec::new();
     let mut malformed_lines: u64 = 0;
 
@@ -111,7 +120,10 @@ pub fn handle_normalize_deltas(lines: &[TraceDeltaLine]) -> Result<NormalizeBatc
 
         for step in parsed.steps {
             let seq = per_session_seq
-                .entry((delta.harness.clone(), delta.session_id.clone()))
+                .entry(SessionKey {
+                    harness: delta.harness.clone(),
+                    session_id: delta.session_id.clone(),
+                })
                 .or_insert(0);
             *seq += 1;
             let step_id = *seq;
