@@ -8,19 +8,16 @@
 
 namespace duckdb {
 
-class FileHandle;
+struct FileMetadata;
 class FileSystem;
 
-inline constexpr idx_t TRACE_PREFIX_HASH_BYTES = 4096;
 inline constexpr const char *TRACE_JSONL_SUFFIX = ".jsonl";
 
 bool IsBlankString(const string &input);
 string StripJsonlSuffix(const string &filename);
-string ComputeSha256Hex(const_data_ptr_t data, idx_t len);
-string ReadFilePrefix(FileSystem &fs, FileHandle &handle, idx_t max_bytes);
-int64_t GetFileMtimeNs(FileSystem &fs, FileHandle &handle);
+int64_t GetMetadataMtimeNs(const FileMetadata &stats);
 vector<std::pair<string, bool>> ListSortedDirectoryEntries(FileSystem &fs, const string &dir);
-DiscoveredTraceStream BuildSingleFileTraceStream(FileSystem &fs, const string &harness, const string &session_id,
-                                                 const string &file_path);
+bool TryBuildSingleFileTraceStream(FileSystem &fs, const string &harness, const string &session_id,
+                                   const string &file_path, DiscoveredTraceStream &out);
 
 } // namespace duckdb

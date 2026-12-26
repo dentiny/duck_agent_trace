@@ -5,15 +5,15 @@
 require agent_trace
 
 # Discover streams across built-in harnesses (codex, claude-code, cursor, antigravity)
-query TTII
-SELECT harness, session_id, size_bytes > 0, length(prefix_4k_sha256)
+query TTI
+SELECT harness, session_id, size_bytes > 0
 FROM discover_agent_trace_files(root_dir := 'test/data/traces')
 ORDER BY harness, session_id;
 ----
-antigravity	sess-ag-1	true	64
-claude-code	sess-claude-1	true	64
-codex	01a295a5-113b-7663-8592-11d9a028de20	true	64
-cursor	sess-cursor-1	true	64
+antigravity	sess-ag-1	true
+claude-code	sess-claude-1	true
+codex	01a295a5-113b-7663-8592-11d9a028de20	true
+cursor	sess-cursor-1	true
 
 # Discover custom harness under an explicit root
 statement ok

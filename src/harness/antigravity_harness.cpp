@@ -1,6 +1,5 @@
 #include "harness/antigravity_harness.hpp"
 
-#include "duckdb/common/file_open_flags.hpp"
 #include "duckdb/common/file_system.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "trace_utils.hpp"
@@ -31,17 +30,19 @@ bool TryBuildChunkStream(FileSystem &fs, const string &chunk_dir, const vector<s
 
 	int64_t total_size = 0;
 	int64_t max_mtime_ns = 0;
-	string first_prefix_hash;
-	for (size_t i = 0; i < chunk_names.size(); i++) {
-		const string chunk_path = fs.JoinPath(chunk_dir, chunk_names[i]);
-		auto handle = fs.OpenFile(chunk_path, FileOpenFlags::FILE_FLAGS_READ);
-		total_size += fs.GetFileSize(*handle);
-		max_mtime_ns = MaxValue<int64_t>(max_mtime_ns, GetFileMtimeNs(fs, *handle));
-		if (i == 0) {
-			const string prefix = ReadFilePrefix(fs, *handle, TRACE_PREFIX_HASH_BYTES);
-			first_prefix_hash =
-			    ComputeSha256Hex(reinterpret_cast<const_data_ptr_t>(prefix.data()), static_cast<idx_t>(prefix.size()));
+	bool found_any = false;
+	for (const auto &chunk_name : chunk_names) {
+		const string chunk_path = fs.JoinPath(chunk_dir, chunk_name);
+		const auto stats = fs.GetStatsIfExists(chunk_path);
+		if (!stats) {
+			continue;
 		}
+		found_any = true;
+		total_size += stats->file_size;
+		max_mtime_ns = MaxValue<int64_t>(max_mtime_ns, GetMetadataMtimeNs(*stats));
+	}
+	if (!found_any) {
+		return false;
 	}
 
 	const string canonical_dir = fs.CanonicalizePath(chunk_dir);
@@ -68,7 +69,6 @@ bool TryBuildChunkStream(FileSystem &fs, const string &chunk_dir, const vector<s
 	out.path = canonical_dir;
 	out.size_bytes = total_size;
 	out.mtime_ns = max_mtime_ns;
-	out.prefix_4k_sha256 = std::move(first_prefix_hash);
 	return true;
 }
 
@@ -105,7 +105,10 @@ void AntigravityHarness::WalkDir(FileSystem &fs, const string &dir, vector<strin
 		if (entry.second) {
 			WalkDir(fs, child_path, rel_parts, out);
 		} else if (StringUtil::EndsWith(entry.first, TRACE_JSONL_SUFFIX)) {
-			out.push_back(BuildSingleFileTraceStream(fs, Name(), StripJsonlSuffix(entry.first), child_path));
+			DiscoveredTraceStream stream;
+			if (TryBuildSingleFileTraceStream(fs, Name(), StripJsonlSuffix(entry.first), child_path, stream)) {
+				out.push_back(std::move(stream));
+			}
 		}
 		rel_parts.pop_back();
 	}

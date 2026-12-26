@@ -98,8 +98,7 @@ file(
 
 include_directories(
   ${CMAKE_CURRENT_BINARY_DIR} src src/include
-  ${DUCKDB_EXTENSION_DUCK_SCHEMA_INCLUDE_PATH}
-  ${CMAKE_SOURCE_DIR}/third_party/mbedtls/include)
+  ${DUCKDB_EXTENSION_DUCK_SCHEMA_INCLUDE_PATH})
 
 set(EXTENSION_SOURCES
     src/agent_trace_extension.cpp
@@ -118,7 +117,7 @@ build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
 
 foreach(target ${EXTENSION_NAME} ${LOADABLE_EXTENSION_NAME})
-  target_link_libraries(${target} duck_schema_extension duckdb_mbedtls)
+  target_link_libraries(${target} duck_schema_extension)
 endforeach()
 
 install(

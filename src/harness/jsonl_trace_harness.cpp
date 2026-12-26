@@ -4,6 +4,8 @@
 #include "duckdb/common/string_util.hpp"
 #include "trace_utils.hpp"
 
+#include <utility>
+
 namespace duckdb {
 
 void JsonlTraceHarness::Discover(FileSystem &fs, const string &root_dir, bool default_layout,
@@ -32,7 +34,10 @@ void JsonlTraceHarness::WalkDir(FileSystem &fs, const string &dir, bool default_
 		} else if (StringUtil::EndsWith(entry.first, TRACE_JSONL_SUFFIX) &&
 		           ShouldIncludeFile(rel_parts, default_layout)) {
 			const string session_id = ExtractSessionId(child_path, rel_parts);
-			out.push_back(BuildSingleFileTraceStream(fs, Name(), session_id, child_path));
+			DiscoveredTraceStream stream;
+			if (TryBuildSingleFileTraceStream(fs, Name(), session_id, child_path, stream)) {
+				out.push_back(std::move(stream));
+			}
 		}
 		rel_parts.pop_back();
 	}

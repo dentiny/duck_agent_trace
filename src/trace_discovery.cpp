@@ -49,9 +49,9 @@ unique_ptr<FunctionData> BindDiscover(ClientContext &, TableFunctionBindInput &i
 		}
 	}
 
-	types = {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR,
-	         LogicalType::BIGINT,  LogicalType::BIGINT,  LogicalType::VARCHAR};
-	names = {"file_key", "harness", "session_id", "path", "size_bytes", "mtime_ns", "prefix_4k_sha256"};
+	types = {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR,
+	         LogicalType::VARCHAR, LogicalType::BIGINT,  LogicalType::BIGINT};
+	names = {"file_key", "harness", "session_id", "path", "size_bytes", "mtime_ns"};
 	return std::move(data);
 }
 
@@ -80,7 +80,6 @@ void DiscoverFunction(ClientContext &context, TableFunctionInput &input, DataChu
 		output.SetValue(3, i, Value(stream.path));
 		output.SetValue(4, i, Value::BIGINT(stream.size_bytes));
 		output.SetValue(5, i, Value::BIGINT(stream.mtime_ns));
-		output.SetValue(6, i, Value(stream.prefix_4k_sha256));
 	}
 	state.offset += count;
 	output.SetCardinality(count);

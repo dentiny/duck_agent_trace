@@ -14,7 +14,6 @@ struct DiscoveredTraceStream {
 	string path;
 	int64_t size_bytes = 0;
 	int64_t mtime_ns = 0;
-	string prefix_4k_sha256;
 };
 
 class TraceHarness {
