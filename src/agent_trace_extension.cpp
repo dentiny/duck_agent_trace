@@ -10,15 +10,16 @@
 #include <openssl/opensslv.h>
 
 namespace duckdb {
+namespace {
 
-inline void AgentTraceScalarFun(DataChunk &args, ExpressionState &state, Vector &result) {
+void AgentTraceScalarFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &name_vector = args.data[0];
 	UnaryExecutor::Execute<string_t, string_t>(name_vector, result, args.size(), [&](string_t name) {
 		return StringVector::AddString(result, "AgentTrace " + name.GetString() + " 🐥");
 	});
 }
 
-inline void AgentTraceOpenSSLVersionScalarFun(DataChunk &args, ExpressionState &state, Vector &result) {
+void AgentTraceOpenSSLVersionScalarFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &name_vector = args.data[0];
 	UnaryExecutor::Execute<string_t, string_t>(name_vector, result, args.size(), [&](string_t name) {
 		return StringVector::AddString(result, "AgentTrace " + name.GetString() + ", my linked OpenSSL version is " +
@@ -26,14 +27,11 @@ inline void AgentTraceOpenSSLVersionScalarFun(DataChunk &args, ExpressionState &
 	});
 }
 
-static void LoadInternal(ExtensionLoader &loader) {
-	// Register a scalar function
+void LoadInternal(ExtensionLoader &loader) {
 	auto agent_trace_scalar_function =
 	    ScalarFunction("agent_trace", {LogicalType::VARCHAR}, LogicalType::VARCHAR, AgentTraceScalarFun);
-
 	loader.RegisterFunction(agent_trace_scalar_function);
 
-	// Register another scalar function
 	auto agent_trace_openssl_version_scalar_function = ScalarFunction(
 	    "agent_trace_openssl_version", {LogicalType::VARCHAR}, LogicalType::VARCHAR, AgentTraceOpenSSLVersionScalarFun);
 	loader.RegisterFunction(agent_trace_openssl_version_scalar_function);
@@ -41,9 +39,12 @@ static void LoadInternal(ExtensionLoader &loader) {
 	loader.SetDescription("Collect, normalize, and sync continuous coding-agent trajectories into Lance and DuckDB.");
 }
 
+} // namespace
+
 void AgentTraceExtension::Load(ExtensionLoader &loader) {
 	LoadInternal(loader);
 }
+
 std::string AgentTraceExtension::Name() {
 	return "agent_trace";
 }
