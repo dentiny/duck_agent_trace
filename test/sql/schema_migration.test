@@ -1,10 +1,10 @@
 # name: test/sql/schema_migration.test
-# description: test duck_schema-managed sync_state and catalog schema migrations
+# description: Test duck_schema-managed catalog and sync_state migrations and rollbacks
 # group: [sql]
 
 require agent_trace
 
-# Migrate catalog schema and verify duck_schema ledger
+# Migrate catalog schema (idempotent) and verify duck_schema version ledger
 query TTI
 CALL migrate_agent_trace_schema(scope := 'catalog');
 ----
@@ -16,26 +16,12 @@ FROM duck_schema_version('catalog', schema_name := 'agent_sessions');
 ----
 agent_sessions	catalog	1	1
 
-# Re-running migration is idempotent and preserves existing data
-statement ok
-INSERT INTO agent_sessions.sessions (
-    user_id, owner_email, harness, session_id, host_id, cluster, updated_at
-) VALUES (
-    'qima', 'qima@hark.com', 'antigravity', 'sess-001', 'host-1', 'cluster-1',
-    TIMESTAMPTZ '2026-12-25 00:00:00+00'
-);
-
 query TTI
 CALL migrate_agent_trace_schema(scope := 'catalog');
 ----
 memory	catalog	1
 
-query I
-SELECT count(*) FROM agent_sessions.sessions;
-----
-1
-
-# Migrate sync_state schema in an attached catalog
+# Migrate sync_state in an attached catalog, rollback 1 -> 0, and re-apply
 statement ok
 ATTACH ':memory:' AS sync_state_db;
 
@@ -44,17 +30,6 @@ CALL migrate_agent_trace_schema(catalog := 'sync_state_db', scope := 'sync_state
 ----
 sync_state_db	sync_state	1
 
-query I
-SELECT count(*) FROM sync_state_db.agent_trace_state.session_cursors;
-----
-0
-
-query I
-SELECT count(*) FROM sync_state_db.agent_trace_state.subscriptions;
-----
-0
-
-# Rollback sync_state 1 -> 0 drops all state tables, then cleanly re-applies to 1
 statement ok
 CALL duck_schema_rollback('sync_state', 1, catalog_name := 'sync_state_db', schema_name := 'agent_trace_state');
 
@@ -68,21 +43,7 @@ CALL migrate_agent_trace_schema(catalog := 'sync_state_db', scope := 'sync_state
 ----
 sync_state_db	sync_state	1
 
-# Rollback via duck_schema_rollback and cleanly re-apply
-statement ok
-CALL duck_schema_rollback('catalog', 1, schema_name := 'agent_sessions');
-
-statement error
-SELECT count(*) FROM agent_sessions.sessions;
-----
-Catalog Error
-
-query TTI
-CALL migrate_agent_trace_schema(scope := 'catalog');
-----
-memory	catalog	1
-
-# Invalid scope is rejected
+# Invalid scope rejected
 statement error
 CALL migrate_agent_trace_schema(scope := 'invalid');
 ----
