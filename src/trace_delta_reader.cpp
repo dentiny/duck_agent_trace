@@ -22,8 +22,6 @@
 
 namespace duckdb {
 
-using namespace duckdb_yyjson; // NOLINT(google-build-using-namespace)
-
 namespace {
 
 struct ReadDeltasBindData : public TableFunctionData {
@@ -203,67 +201,68 @@ TraceDeltaBatch ReadTraceDeltas(ClientContext &context, const Identifier &state_
 	const string home_dir = fs.GetHomeDirectory();
 	const auto existing_watermarks = LoadFileWatermarks(context, state_catalog);
 
-	YyJsonMutDoc req_doc(yyjson_mut_doc_new(nullptr));
-	yyjson_mut_val *root = yyjson_mut_obj(req_doc.get());
-	JsonAddOptString(req_doc.get(), root, "root_dir", expanded_root);
-	JsonAddOptString(req_doc.get(), root, "harness", harness_filter);
-	JsonAddOptString(req_doc.get(), root, "home_dir", home_dir);
-
-	yyjson_mut_val *wm_arr = yyjson_mut_arr(req_doc.get());
+	vector<AgentTraceWatermark> ffi_wms;
+	ffi_wms.reserve(existing_watermarks.size());
 	for (const auto &wm : existing_watermarks) {
-		yyjson_mut_val *obj = yyjson_mut_obj(req_doc.get());
-		JsonAddString(req_doc.get(), obj, "file_key", wm.file_key);
-		JsonAddString(req_doc.get(), obj, "harness", wm.harness);
-		JsonAddString(req_doc.get(), obj, "session_id", wm.session_id);
-		yyjson_mut_obj_add_uint(req_doc.get(), obj, "generation", static_cast<uint64_t>(wm.generation));
-		yyjson_mut_obj_add_uint(req_doc.get(), obj, "acked_offset", static_cast<uint64_t>(wm.acked_offset));
-		JsonAddOptString(req_doc.get(), obj, "cursor_token", wm.cursor_token);
-		JsonAddOptString(req_doc.get(), obj, "prefix_4k_sha256", wm.prefix_4k_sha256);
-		yyjson_mut_obj_add_sint(req_doc.get(), obj, "last_mtime_ns", wm.last_mtime_ns);
-		yyjson_mut_obj_add_uint(req_doc.get(), obj, "last_size", static_cast<uint64_t>(wm.last_size));
-		yyjson_mut_arr_append(wm_arr, obj);
+		ffi_wms.push_back(AgentTraceWatermark {
+		    ToFfiStr(wm.file_key),
+		    ToFfiStr(wm.harness),
+		    ToFfiStr(wm.session_id),
+		    static_cast<uint64_t>(wm.generation),
+		    static_cast<uint64_t>(wm.acked_offset),
+		    ToFfiStr(wm.cursor_token),
+		    ToFfiStr(wm.prefix_4k_sha256),
+		    wm.last_mtime_ns,
+		    static_cast<uint64_t>(wm.last_size),
+		});
 	}
-	yyjson_mut_obj_add_val(req_doc.get(), root, "watermarks", wm_arr);
-	yyjson_mut_doc_set_root(req_doc.get(), root);
 
-	yyjson_val *ok = nullptr;
-	auto resp_doc = CallRustFfi(agent_trace_ffi_read_deltas, WriteJsonMutDoc(req_doc.get()), ok);
+	const AgentTraceReadDeltasRequest req {
+	    ToFfiStr(expanded_root),
+	    ToFfiStr(harness_filter),
+	    ToFfiStr(home_dir),
+	    ffi_wms.empty() ? nullptr : ffi_wms.data(),
+	    ffi_wms.size(),
+	    AgentTraceOptU64 {false, 0},
+	    AgentTraceOptU64 {false, 0},
+	};
+	AgentTraceReadDeltasResult *raw_res = nullptr;
+	char *err = nullptr;
+	const int32_t rc = agent_trace_ffi_read_deltas(&req, &raw_res, &err);
+	ReadDeltasResultPtr res(raw_res);
+	CheckFfiResult(rc, err);
 
 	TraceDeltaBatch batch;
-	if (yyjson_val *lines_arr = yyjson_obj_get(ok, "lines"); lines_arr && yyjson_is_arr(lines_arr)) {
-		batch.lines.reserve(yyjson_arr_size(lines_arr));
-		size_t idx = 0;
-		size_t max = 0;
-		yyjson_val *item = nullptr;
-		yyjson_arr_foreach(lines_arr, idx, max, item) {
+	if (res && res->lines && res->lines_len > 0) {
+		batch.lines.reserve(res->lines_len);
+		for (size_t i = 0; i < res->lines_len; i++) {
+			const auto &item = res->lines[i];
 			TraceDeltaLine line;
-			line.file_key = JsonGetString(item, "file_key");
-			line.harness = JsonGetString(item, "harness");
-			line.session_id = JsonGetString(item, "session_id");
-			line.generation = JsonGetInt64(item, "generation", 1);
-			line.line_offset = JsonGetInt64(item, "line_offset");
-			line.line_bytes = JsonGetInt64(item, "line_bytes");
-			line.line = JsonGetString(item, "line");
+			line.file_key = FromFfiStr(item.file_key);
+			line.harness = FromFfiStr(item.harness);
+			line.session_id = FromFfiStr(item.session_id);
+			line.generation = static_cast<int64_t>(item.generation);
+			line.line_offset = static_cast<int64_t>(item.line_offset);
+			line.line_bytes = static_cast<int64_t>(item.line_bytes);
+			line.line = FromFfiStr(item.line);
 			batch.lines.push_back(std::move(line));
 		}
 	}
 
-	if (yyjson_val *wms_arr = yyjson_obj_get(ok, "updated_watermarks"); wms_arr && yyjson_is_arr(wms_arr)) {
-		batch.updated_watermarks.reserve(yyjson_arr_size(wms_arr));
-		size_t idx = 0;
-		size_t max = 0;
-		yyjson_val *item = nullptr;
-		yyjson_arr_foreach(wms_arr, idx, max, item) {
+	if (res && res->updated_watermarks && res->updated_watermarks_len > 0) {
+		batch.updated_watermarks.reserve(res->updated_watermarks_len);
+		for (size_t i = 0; i < res->updated_watermarks_len; i++) {
+			const auto &item = res->updated_watermarks[i];
 			FileWatermarkState wm;
-			wm.file_key = JsonGetString(item, "file_key");
-			wm.harness = JsonGetString(item, "harness");
-			wm.session_id = JsonGetString(item, "session_id");
-			wm.generation = JsonGetInt64(item, "generation", 1);
-			wm.acked_offset = JsonGetInt64(item, "acked_offset");
-			wm.cursor_token = JsonGetString(item, "cursor_token");
-			wm.prefix_4k_sha256 = JsonGetString(item, "prefix_4k_sha256");
-			wm.last_mtime_ns = JsonGetInt64(item, "last_mtime_ns");
-			wm.last_size = JsonGetInt64(item, "last_size");
+			wm.file_key = FromFfiStr(item.file_key);
+			wm.harness = FromFfiStr(item.harness);
+			wm.session_id = FromFfiStr(item.session_id);
+			wm.generation = static_cast<int64_t>(item.generation);
+			wm.acked_offset = static_cast<int64_t>(item.acked_offset);
+			wm.cursor_token = FromFfiStr(item.cursor_token);
+			wm.prefix_4k_sha256 = FromFfiStr(item.prefix_4k_sha256);
+			wm.last_mtime_ns = item.last_mtime_ns;
+			wm.last_size = static_cast<int64_t>(item.last_size);
 			batch.updated_watermarks.push_back(std::move(wm));
 		}
 	}

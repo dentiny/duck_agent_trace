@@ -15,8 +15,6 @@
 
 namespace duckdb {
 
-using namespace duckdb_yyjson; // NOLINT(google-build-using-namespace)
-
 namespace {
 
 struct NormalizeBindData : public TableFunctionData {
@@ -118,52 +116,55 @@ vector<NormalizedTraceStep> NormalizeTraceDeltas(const vector<TraceDeltaLine> &d
 		return {};
 	}
 
-	YyJsonMutDoc req_doc(yyjson_mut_doc_new(nullptr));
-	yyjson_mut_val *root = yyjson_mut_obj(req_doc.get());
-	yyjson_mut_val *lines_arr = yyjson_mut_arr(req_doc.get());
+	vector<AgentTraceDeltaLine> ffi_lines;
+	ffi_lines.reserve(deltas.size());
 	for (const auto &delta : deltas) {
-		yyjson_mut_val *obj = yyjson_mut_obj(req_doc.get());
-		JsonAddString(req_doc.get(), obj, "file_key", delta.file_key);
-		JsonAddString(req_doc.get(), obj, "harness", delta.harness);
-		JsonAddString(req_doc.get(), obj, "session_id", delta.session_id);
-		yyjson_mut_obj_add_uint(req_doc.get(), obj, "generation", static_cast<uint64_t>(delta.generation));
-		yyjson_mut_obj_add_uint(req_doc.get(), obj, "line_offset", static_cast<uint64_t>(delta.line_offset));
-		yyjson_mut_obj_add_uint(req_doc.get(), obj, "line_bytes", static_cast<uint64_t>(delta.line_bytes));
-		JsonAddString(req_doc.get(), obj, "line", delta.line);
-		yyjson_mut_arr_append(lines_arr, obj);
+		ffi_lines.push_back(AgentTraceDeltaLine {
+		    ToFfiStr(delta.file_key),
+		    ToFfiStr(delta.harness),
+		    ToFfiStr(delta.session_id),
+		    static_cast<uint64_t>(delta.generation),
+		    static_cast<uint64_t>(delta.line_offset),
+		    static_cast<uint64_t>(delta.line_bytes),
+		    ToFfiStr(delta.line),
+		});
 	}
-	yyjson_mut_obj_add_val(req_doc.get(), root, "lines", lines_arr);
-	yyjson_mut_doc_set_root(req_doc.get(), root);
 
-	yyjson_val *ok = nullptr;
-	auto resp_doc = CallRustFfi(agent_trace_ffi_normalize_deltas, WriteJsonMutDoc(req_doc.get()), ok);
+	const AgentTraceNormalizeRequest req {ffi_lines.data(), ffi_lines.size()};
+	AgentTraceNormalizeResult *raw_res = nullptr;
+	char *err = nullptr;
+	const int32_t rc = agent_trace_ffi_normalize_deltas(&req, &raw_res, &err);
+	NormalizeResultPtr res(raw_res);
+	CheckFfiResult(rc, err);
 
 	vector<NormalizedTraceStep> steps;
-	if (yyjson_val *steps_arr = yyjson_obj_get(ok, "steps"); steps_arr && yyjson_is_arr(steps_arr)) {
-		steps.reserve(yyjson_arr_size(steps_arr));
-		size_t idx = 0;
-		size_t max = 0;
-		yyjson_val *item = nullptr;
-		yyjson_arr_foreach(steps_arr, idx, max, item) {
+	if (res && res->steps && res->steps_len > 0) {
+		steps.reserve(res->steps_len);
+		for (size_t i = 0; i < res->steps_len; i++) {
+			const auto &item = res->steps[i];
 			NormalizedTraceStep step;
-			step.file_key = JsonGetString(item, "file_key");
-			step.harness = JsonGetString(item, "harness");
-			step.session_id = JsonGetString(item, "session_id");
-			step.generation = JsonGetInt64(item, "generation", 1);
-			step.line_offset = JsonGetInt64(item, "line_offset");
-			step.step_id = JsonGetInt64(item, "step_id");
-			step.timestamp = JsonGetString(item, "timestamp");
-			step.source = JsonGetString(item, "source");
-			step.model_name = JsonGetString(item, "model_name");
-			step.message = JsonGetString(item, "message");
-			step.reasoning_content = JsonGetString(item, "reasoning_content");
-			step.tool_calls_json = JsonGetString(item, "tool_calls_json");
-			step.observation_json = JsonGetString(item, "observation_json");
-			step.has_input_tokens = JsonGetOptInt64(item, "input_tokens", step.input_tokens);
-			step.has_cached_tokens = JsonGetOptInt64(item, "cached_tokens", step.cached_tokens);
-			step.has_output_tokens = JsonGetOptInt64(item, "output_tokens", step.output_tokens);
-			step.has_cost_usd = JsonGetOptDouble(item, "cost_usd", step.cost_usd);
-			step.atif_step_json = JsonGetString(item, "atif_step_json");
+			step.file_key = FromFfiStr(item.file_key);
+			step.harness = FromFfiStr(item.harness);
+			step.session_id = FromFfiStr(item.session_id);
+			step.generation = static_cast<int64_t>(item.generation);
+			step.line_offset = static_cast<int64_t>(item.line_offset);
+			step.step_id = item.step_id;
+			step.timestamp = FromFfiStr(item.timestamp);
+			step.source = FromFfiStr(item.source);
+			step.model_name = FromFfiStr(item.model_name);
+			step.message = FromFfiStr(item.message);
+			step.reasoning_content = FromFfiStr(item.reasoning_content);
+			step.tool_calls_json = FromFfiStr(item.tool_calls_json);
+			step.observation_json = FromFfiStr(item.observation_json);
+			step.has_input_tokens = item.input_tokens.is_some;
+			step.input_tokens = item.input_tokens.value;
+			step.has_cached_tokens = item.cached_tokens.is_some;
+			step.cached_tokens = item.cached_tokens.value;
+			step.has_output_tokens = item.output_tokens.is_some;
+			step.output_tokens = item.output_tokens.value;
+			step.has_cost_usd = item.cost_usd.is_some;
+			step.cost_usd = item.cost_usd.value;
+			step.atif_step_json = FromFfiStr(item.atif_step_json);
 			steps.push_back(std::move(step));
 		}
 	}

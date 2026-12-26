@@ -1,69 +1,76 @@
-//! C-ABI staticlib bridge for the `duck_agent_trace` `DuckDB` extension.
+//! Typed `#[repr(C)]` C-ABI staticlib bridge for the `duck_agent_trace` `DuckDB` extension.
 
 pub mod engine;
-pub mod protocol;
+pub mod ffi_types;
 
-use std::ffi::{c_char, CString};
+use std::ffi::{c_char, c_void, CString};
 use std::panic::{self, AssertUnwindSafe};
+use std::ptr;
 use std::slice;
 
-use serde::de::DeserializeOwned;
-use serde::Serialize;
+use agent_trace_tail::{FileWatermarkState, ReadOptions, TraceDeltaLine};
 
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Envelope<T: Serialize> {
-    Ok(T),
-    Error(String),
+use crate::ffi_types::{
+    AgentTraceDeltaLine, AgentTraceDiscoverRequest, AgentTraceDiscoverResult,
+    AgentTraceNormalizeRequest, AgentTraceNormalizeResult, AgentTraceNormalizedStep,
+    AgentTraceOptF64, AgentTraceOptI64, AgentTraceReadDeltasRequest, AgentTraceReadDeltasResult,
+    AgentTraceStream, AgentTraceWatermark, DiscoverOwner, NormalizeOwner, ReadDeltasOwner,
+    StringArena,
+};
+
+fn alloc_error_string(message: &str) -> *mut c_char {
+    let sanitized = message.replace('\0', " ");
+    CString::new(sanitized)
+        .expect("NUL bytes were stripped")
+        .into_raw()
 }
 
-fn to_c_string(json: String) -> *mut c_char {
-    match CString::new(json) {
-        Ok(cs) => cs.into_raw(),
-        Err(_) => CString::new(r#"{"error":"FFI response contained interior NUL byte"}"#)
-            .expect("static error JSON contains no NUL bytes")
-            .into_raw(),
+unsafe fn write_error(out_error: *mut *mut c_char, message: &str) {
+    if !out_error.is_null() {
+        // SAFETY: Caller passed a valid writable pointer for `out_error`.
+        unsafe { *out_error = alloc_error_string(message) };
     }
 }
 
-fn encode_result<T: Serialize>(result: Result<T, String>) -> *mut c_char {
-    let envelope = match result {
-        Ok(val) => Envelope::Ok(val),
-        Err(msg) => Envelope::Error(msg),
-    };
-    let json = serde_json::to_string(&envelope)
-        .unwrap_or_else(|e| format!(r#"{{"error":"failed to serialize FFI response: {e}"}}"#));
-    to_c_string(json)
-}
-
-unsafe fn parse_request<Req: DeserializeOwned>(
-    req_json: *const c_char,
-    req_len: usize,
-) -> Result<Req, String> {
-    if req_json.is_null() {
-        return Err("request JSON pointer must not be NULL".to_owned());
+unsafe fn clear_outputs<T>(out_result: *mut *mut T, out_error: *mut *mut c_char) {
+    if !out_result.is_null() {
+        // SAFETY: Caller passed a valid writable pointer for `out_result`.
+        unsafe { *out_result = ptr::null_mut() };
     }
-    // SAFETY: Caller passes a valid buffer of `req_len` bytes for the duration of the FFI call.
-    let bytes = unsafe { slice::from_raw_parts(req_json.cast::<u8>(), req_len) };
-    let text = std::str::from_utf8(bytes).map_err(|e| format!("request JSON is not UTF-8: {e}"))?;
-    serde_json::from_str(text).map_err(|e| format!("invalid FFI request JSON: {e}"))
+    if !out_error.is_null() {
+        // SAFETY: Caller passed a valid writable pointer for `out_error`.
+        unsafe { *out_error = ptr::null_mut() };
+    }
 }
 
-unsafe fn dispatch<Req, Resp, F>(req_json: *const c_char, req_len: usize, f: F) -> *mut c_char
+unsafe fn run_ffi<T, F>(out_result: *mut *mut T, out_error: *mut *mut c_char, f: F) -> i32
 where
-    Req: DeserializeOwned,
-    Resp: Serialize,
-    F: FnOnce(Req) -> Result<Resp, String>,
+    F: FnOnce() -> Result<Box<T>, String>,
 {
-    let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: Forwarded directly from the C-ABI caller with verified non-null check.
-        let req = unsafe { parse_request::<Req>(req_json, req_len) }?;
-        f(req)
-    }));
+    // SAFETY: Caller guarantees out pointers are either null or valid writable slots.
+    unsafe { clear_outputs(out_result, out_error) };
+    if out_result.is_null() {
+        // SAFETY: `out_error` checked inside `write_error`.
+        unsafe { write_error(out_error, "out_result pointer must not be NULL") };
+        return 1;
+    }
 
-    match outcome {
-        Ok(res) => encode_result(res),
-        Err(_) => encode_result::<()>(Err("panic across agent_trace_ffi boundary".to_owned())),
+    match panic::catch_unwind(AssertUnwindSafe(f)) {
+        Ok(Ok(boxed)) => {
+            // SAFETY: `out_result` is non-null and writable per caller preconditions.
+            unsafe { *out_result = Box::into_raw(boxed) };
+            0
+        }
+        Ok(Err(msg)) => {
+            // SAFETY: `out_error` checked inside `write_error`.
+            unsafe { write_error(out_error, &msg) };
+            1
+        }
+        Err(_) => {
+            // SAFETY: `out_error` checked inside `write_error`.
+            unsafe { write_error(out_error, "panic across agent_trace_ffi boundary") };
+            1
+        }
     }
 }
 
@@ -81,60 +88,296 @@ pub extern "C" fn agent_trace_ffi_version() -> *mut c_char {
 /// Discover local coding-agent trace streams on disk.
 ///
 /// # Safety
-/// `req_json` must point to `req_len` readable UTF-8 bytes. Free the returned pointer with
+/// `req` must point to a valid [`AgentTraceDiscoverRequest`] and `out_result` must be writable.
+/// Free `*out_result` via [`agent_trace_ffi_free_discover_result`] and `*out_error` via
 /// [`agent_trace_ffi_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn agent_trace_ffi_discover_streams(
-    req_json: *const c_char,
-    req_len: usize,
-) -> *mut c_char {
-    // SAFETY: Preconditions documented on this `extern "C"` entry point.
+    req: *const AgentTraceDiscoverRequest,
+    out_result: *mut *mut AgentTraceDiscoverResult,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    // SAFETY: Output pointer validity is part of this C-ABI contract.
     unsafe {
-        dispatch(req_json, req_len, |req: protocol::DiscoverRequest| {
-            engine::handle_discover(&req)
+        run_ffi(out_result, out_error, || {
+            let req = req
+                .as_ref()
+                .ok_or_else(|| "request pointer must not be NULL".to_owned())?;
+            let root_dir = req.root_dir.as_opt_non_empty()?;
+            let harness = req.harness.as_opt_non_empty()?;
+            let home_dir = req.home_dir.as_opt_non_empty()?;
+
+            let streams = engine::handle_discover(root_dir, harness, home_dir)?;
+            let mut arena = StringArena::default();
+            let mut ffi_items = Vec::with_capacity(streams.len());
+            for s in streams {
+                ffi_items.push(AgentTraceStream {
+                    file_key: arena.push(s.file_key),
+                    harness: arena.push(s.harness),
+                    session_id: arena.push(s.session_id),
+                    path: arena.push(s.path.to_string_lossy().into_owned()),
+                    size_bytes: s.size_bytes,
+                    mtime_ns: s.mtime_ns,
+                });
+            }
+
+            let items_box = ffi_items.into_boxed_slice();
+            let ptr = items_box.as_ptr();
+            let len = items_box.len();
+            let owner = Box::new(DiscoverOwner {
+                items: items_box,
+                arena,
+            });
+            Ok(Box::new(AgentTraceDiscoverResult {
+                items: ptr,
+                len,
+                owner: Box::into_raw(owner).cast::<c_void>(),
+            }))
         })
+    }
+}
+
+/// Free a discovery result returned by [`agent_trace_ffi_discover_streams`].
+///
+/// # Safety
+/// `result` must be `NULL` or a pointer returned by [`agent_trace_ffi_discover_streams`] that has
+/// not already been freed.
+#[no_mangle]
+pub unsafe extern "C" fn agent_trace_ffi_free_discover_result(
+    result: *mut AgentTraceDiscoverResult,
+) {
+    if result.is_null() {
+        return;
+    }
+    // SAFETY: `result` and `owner` were created via `Box::into_raw` in `discover_streams`.
+    let boxed = unsafe { Box::from_raw(result) };
+    if !boxed.owner.is_null() {
+        drop(unsafe { Box::from_raw(boxed.owner.cast::<DiscoverOwner>()) });
     }
 }
 
 /// Read newly-appended JSONL delta lines relative to persisted file watermarks.
 ///
 /// # Safety
-/// `req_json` must point to `req_len` readable UTF-8 bytes. Free the returned pointer with
+/// `req` must point to a valid [`AgentTraceReadDeltasRequest`] and `out_result` must be writable.
+/// Free `*out_result` via [`agent_trace_ffi_free_read_deltas_result`] and `*out_error` via
 /// [`agent_trace_ffi_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn agent_trace_ffi_read_deltas(
-    req_json: *const c_char,
-    req_len: usize,
-) -> *mut c_char {
-    // SAFETY: Preconditions documented on this `extern "C"` entry point.
-    unsafe { dispatch(req_json, req_len, engine::handle_read_deltas) }
+    req: *const AgentTraceReadDeltasRequest,
+    out_result: *mut *mut AgentTraceReadDeltasResult,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    // SAFETY: Output pointer validity is part of this C-ABI contract.
+    unsafe {
+        run_ffi(out_result, out_error, || {
+            let req = req
+                .as_ref()
+                .ok_or_else(|| "request pointer must not be NULL".to_owned())?;
+            let root_dir = req.root_dir.as_opt_non_empty()?;
+            let harness = req.harness.as_opt_non_empty()?;
+            let home_dir = req.home_dir.as_opt_non_empty()?;
+
+            let wm_slice = if req.watermarks.is_null() || req.watermarks_len == 0 {
+                &[]
+            } else {
+                slice::from_raw_parts(req.watermarks, req.watermarks_len)
+            };
+            let mut watermarks = Vec::with_capacity(wm_slice.len());
+            for wm in wm_slice {
+                watermarks.push(FileWatermarkState {
+                    file_key: wm.file_key.as_str()?.to_owned(),
+                    harness: wm.harness.as_str()?.to_owned(),
+                    session_id: wm.session_id.as_str()?.to_owned(),
+                    generation: wm.generation,
+                    acked_offset: wm.acked_offset,
+                    cursor_token: wm.cursor_token.as_opt_non_empty()?.map(str::to_owned),
+                    prefix_4k_sha256: wm.prefix_4k_sha256.as_opt_non_empty()?.map(str::to_owned),
+                    last_mtime_ns: wm.last_mtime_ns,
+                    last_size: wm.last_size,
+                });
+            }
+
+            let read_options = ReadOptions {
+                max_bytes_per_stream: req.max_bytes_per_stream.into_option(),
+                max_total_bytes: req.max_total_bytes.into_option(),
+            };
+            let batch =
+                engine::handle_read_deltas(root_dir, harness, home_dir, watermarks, &read_options)?;
+
+            let mut arena = StringArena::default();
+            let mut ffi_lines = Vec::with_capacity(batch.lines.len());
+            for line in batch.lines {
+                ffi_lines.push(AgentTraceDeltaLine {
+                    file_key: arena.push(line.file_key),
+                    harness: arena.push(line.harness),
+                    session_id: arena.push(line.session_id),
+                    generation: line.generation,
+                    line_offset: line.line_offset,
+                    line_bytes: line.line_bytes,
+                    line: arena.push(line.line),
+                });
+            }
+            let mut ffi_wms = Vec::with_capacity(batch.updated_watermarks.len());
+            for wm in batch.updated_watermarks {
+                ffi_wms.push(AgentTraceWatermark {
+                    file_key: arena.push(wm.file_key),
+                    harness: arena.push(wm.harness),
+                    session_id: arena.push(wm.session_id),
+                    generation: wm.generation,
+                    acked_offset: wm.acked_offset,
+                    cursor_token: arena.push_opt(wm.cursor_token),
+                    prefix_4k_sha256: arena.push_opt(wm.prefix_4k_sha256),
+                    last_mtime_ns: wm.last_mtime_ns,
+                    last_size: wm.last_size,
+                });
+            }
+
+            let lines_box = ffi_lines.into_boxed_slice();
+            let wms_box = ffi_wms.into_boxed_slice();
+            let lines_ptr = lines_box.as_ptr();
+            let lines_len = lines_box.len();
+            let wms_ptr = wms_box.as_ptr();
+            let wms_len = wms_box.len();
+            let owner = Box::new(ReadDeltasOwner {
+                lines: lines_box,
+                watermarks: wms_box,
+                arena,
+            });
+            Ok(Box::new(AgentTraceReadDeltasResult {
+                lines: lines_ptr,
+                lines_len,
+                updated_watermarks: wms_ptr,
+                updated_watermarks_len: wms_len,
+                owner: Box::into_raw(owner).cast::<c_void>(),
+            }))
+        })
+    }
+}
+
+/// Free a delta-read result returned by [`agent_trace_ffi_read_deltas`].
+///
+/// # Safety
+/// `result` must be `NULL` or a pointer returned by [`agent_trace_ffi_read_deltas`] that has not
+/// already been freed.
+#[no_mangle]
+pub unsafe extern "C" fn agent_trace_ffi_free_read_deltas_result(
+    result: *mut AgentTraceReadDeltasResult,
+) {
+    if result.is_null() {
+        return;
+    }
+    // SAFETY: `result` and `owner` were created via `Box::into_raw` in `read_deltas`.
+    let boxed = unsafe { Box::from_raw(result) };
+    if !boxed.owner.is_null() {
+        drop(unsafe { Box::from_raw(boxed.owner.cast::<ReadDeltasOwner>()) });
+    }
 }
 
 /// Normalize JSONL delta lines into ATIF-v1.8 steps across harnesses.
 ///
 /// # Safety
-/// `req_json` must point to `req_len` readable UTF-8 bytes. Free the returned pointer with
+/// `req` must point to a valid [`AgentTraceNormalizeRequest`] and `out_result` must be writable.
+/// Free `*out_result` via [`agent_trace_ffi_free_normalize_result`] and `*out_error` via
 /// [`agent_trace_ffi_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn agent_trace_ffi_normalize_deltas(
-    req_json: *const c_char,
-    req_len: usize,
-) -> *mut c_char {
-    // SAFETY: Preconditions documented on this `extern "C"` entry point.
+    req: *const AgentTraceNormalizeRequest,
+    out_result: *mut *mut AgentTraceNormalizeResult,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    // SAFETY: Output pointer validity is part of this C-ABI contract.
     unsafe {
-        dispatch(
-            req_json,
-            req_len,
-            |req: protocol::NormalizeDeltasRequest| engine::handle_normalize_deltas(&req),
-        )
+        run_ffi(out_result, out_error, || {
+            let req = req
+                .as_ref()
+                .ok_or_else(|| "request pointer must not be NULL".to_owned())?;
+            let line_slice = if req.lines.is_null() || req.lines_len == 0 {
+                &[]
+            } else {
+                slice::from_raw_parts(req.lines, req.lines_len)
+            };
+
+            let mut lines = Vec::with_capacity(line_slice.len());
+            for item in line_slice {
+                lines.push(TraceDeltaLine {
+                    file_key: item.file_key.as_str()?.to_owned(),
+                    harness: item.harness.as_str()?.to_owned(),
+                    session_id: item.session_id.as_str()?.to_owned(),
+                    generation: item.generation,
+                    line_offset: item.line_offset,
+                    line_bytes: item.line_bytes,
+                    line: item.line.as_str()?.to_owned(),
+                });
+            }
+
+            let batch = engine::handle_normalize_deltas(&lines)?;
+            let mut arena = StringArena::default();
+            let mut ffi_steps = Vec::with_capacity(batch.steps.len());
+            for step in batch.steps {
+                ffi_steps.push(AgentTraceNormalizedStep {
+                    file_key: arena.push(step.file_key),
+                    harness: arena.push(step.harness),
+                    session_id: arena.push(step.session_id),
+                    generation: step.generation,
+                    line_offset: step.line_offset,
+                    step_id: step.step_id,
+                    timestamp: arena.push_opt(step.timestamp),
+                    source: arena.push(step.source),
+                    model_name: arena.push_opt(step.model_name),
+                    message: arena.push(step.message),
+                    reasoning_content: arena.push_opt(step.reasoning_content),
+                    tool_calls_json: arena.push_opt(step.tool_calls_json),
+                    observation_json: arena.push_opt(step.observation_json),
+                    input_tokens: AgentTraceOptI64::from(step.input_tokens),
+                    cached_tokens: AgentTraceOptI64::from(step.cached_tokens),
+                    output_tokens: AgentTraceOptI64::from(step.output_tokens),
+                    cost_usd: AgentTraceOptF64::from(step.cost_usd),
+                    atif_step_json: arena.push(step.atif_step_json),
+                });
+            }
+
+            let steps_box = ffi_steps.into_boxed_slice();
+            let steps_ptr = steps_box.as_ptr();
+            let steps_len = steps_box.len();
+            let owner = Box::new(NormalizeOwner {
+                steps: steps_box,
+                arena,
+            });
+            Ok(Box::new(AgentTraceNormalizeResult {
+                steps: steps_ptr,
+                steps_len,
+                malformed_lines: batch.malformed_lines,
+                owner: Box::into_raw(owner).cast::<c_void>(),
+            }))
+        })
     }
 }
 
-/// Free a UTF-8 C string returned by any `agent_trace_ffi_*` function.
+/// Free a normalization result returned by [`agent_trace_ffi_normalize_deltas`].
 ///
 /// # Safety
-/// `ptr` must either be `NULL` or a pointer returned by an `agent_trace_ffi_*` function that has
+/// `result` must be `NULL` or a pointer returned by [`agent_trace_ffi_normalize_deltas`] that has
 /// not already been freed.
+#[no_mangle]
+pub unsafe extern "C" fn agent_trace_ffi_free_normalize_result(
+    result: *mut AgentTraceNormalizeResult,
+) {
+    if result.is_null() {
+        return;
+    }
+    // SAFETY: `result` and `owner` were created via `Box::into_raw` in `normalize_deltas`.
+    let boxed = unsafe { Box::from_raw(result) };
+    if !boxed.owner.is_null() {
+        drop(unsafe { Box::from_raw(boxed.owner.cast::<NormalizeOwner>()) });
+    }
+}
+
+/// Free a UTF-8 C string returned by `agent_trace_ffi_version` or as `*out_error`.
+///
+/// # Safety
+/// `ptr` must either be `NULL` or a pointer allocated by this library that has not already been
+/// freed.
 #[no_mangle]
 pub unsafe extern "C" fn agent_trace_ffi_free_string(ptr: *mut c_char) {
     if ptr.is_null() {
@@ -146,30 +389,17 @@ pub unsafe extern "C" fn agent_trace_ffi_free_string(ptr: *mut c_char) {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::CStr;
     use std::fs;
     use std::io::Write;
+    use std::slice;
 
-    use serde_json::json;
     use tempfile::TempDir;
+
+    use crate::ffi_types::{AgentTraceOptU64, AgentTraceStr};
 
     use super::*;
 
-    fn call_ffi(
-        func: unsafe extern "C" fn(*const c_char, usize) -> *mut c_char,
-        req: &serde_json::Value,
-    ) -> serde_json::Value {
-        let payload = req.to_string();
-        // SAFETY: `payload` is valid UTF-8 for the duration of the call and returned pointer is freed.
-        let raw = unsafe { func(payload.as_ptr().cast::<c_char>(), payload.len()) };
-        assert!(!raw.is_null());
-        let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
-        unsafe { agent_trace_ffi_free_string(raw) };
-        serde_json::from_str(&text).unwrap()
-    }
-
-    #[test]
-    fn ffi_discover_read_deltas_and_normalize() {
+    fn create_sample_trace_dir() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
         let dir = TempDir::new().unwrap();
         let trace_dir = dir.path().join("traces");
         fs::create_dir_all(&trace_dir).unwrap();
@@ -185,52 +415,118 @@ mod tests {
             ),
         )
         .unwrap();
+        (dir, trace_dir, log_file)
+    }
 
-        // 1. Discover
-        let disc = call_ffi(
-            agent_trace_ffi_discover_streams,
-            &json!({ "root_dir": trace_dir.to_str().unwrap(), "harness": "claude_code" }),
-        );
-        assert_eq!(disc["ok"]["streams"].as_array().unwrap().len(), 1);
-        assert_eq!(disc["ok"]["streams"][0]["harness"], "claude-code");
+    #[test]
+    fn typed_ffi_discover_streams() {
+        let (_dir, trace_dir, _log_file) = create_sample_trace_dir();
+        let root_str = trace_dir.to_str().unwrap();
 
-        // 2. Read initial deltas
-        let batch1 = call_ffi(
-            agent_trace_ffi_read_deltas,
-            &json!({ "root_dir": trace_dir.to_str().unwrap(), "harness": "claude-code" }),
-        );
-        assert_eq!(batch1["ok"]["lines"].as_array().unwrap().len(), 3);
+        let discover_input = AgentTraceDiscoverRequest {
+            root_dir: AgentTraceStr::from_str_ref(root_str),
+            harness: AgentTraceStr::from_str_ref("claude_code"),
+            home_dir: AgentTraceStr::empty(),
+        };
+        let mut discover_out: *mut AgentTraceDiscoverResult = ptr::null_mut();
+        let mut err: *mut c_char = ptr::null_mut();
+        let rc = unsafe {
+            agent_trace_ffi_discover_streams(
+                &raw const discover_input,
+                &raw mut discover_out,
+                &raw mut err,
+            )
+        };
+        assert_eq!(rc, 0);
+        assert!(err.is_null());
+        unsafe {
+            let res = &*discover_out;
+            assert_eq!(res.len, 1);
+            let stream = &*res.items;
+            assert_eq!(stream.harness.as_str().unwrap(), "claude-code");
+            agent_trace_ffi_free_discover_result(discover_out);
+        }
+    }
 
-        // 3. Normalize deltas (2 valid steps + 1 malformed line counted)
-        let norm = call_ffi(
-            agent_trace_ffi_normalize_deltas,
-            &json!({ "lines": batch1["ok"]["lines"] }),
-        );
-        assert_eq!(norm["ok"]["steps"].as_array().unwrap().len(), 2);
-        assert_eq!(norm["ok"]["malformed_lines"], 1);
-        assert_eq!(norm["ok"]["steps"][0]["source"], "user");
-        assert_eq!(norm["ok"]["steps"][0]["message"], "hello");
-        assert_eq!(norm["ok"]["steps"][1]["source"], "agent");
-        assert_eq!(norm["ok"]["steps"][1]["model_name"], "claude-sonnet-4");
-        assert_eq!(norm["ok"]["steps"][1]["input_tokens"], 10);
-        assert_eq!(norm["ok"]["steps"][1]["output_tokens"], 5);
+    #[test]
+    fn typed_ffi_read_deltas_and_normalize() {
+        let (_dir, trace_dir, log_file) = create_sample_trace_dir();
+        let root_str = trace_dir.to_str().unwrap();
 
-        // 4. Incremental read after watermark + append returns only the new line
-        let mut f = fs::OpenOptions::new().append(true).open(&log_file).unwrap();
-        writeln!(
-            f,
-            r#"{{"type":"user","timestamp":"2026-12-25T10:00:02Z","message":{{"role":"user","content":"follow-up"}}}}"#
-        )
-        .unwrap();
+        let delta_input = AgentTraceReadDeltasRequest {
+            root_dir: AgentTraceStr::from_str_ref(root_str),
+            harness: AgentTraceStr::from_str_ref("claude-code"),
+            home_dir: AgentTraceStr::empty(),
+            watermarks: ptr::null(),
+            watermarks_len: 0,
+            max_bytes_per_stream: AgentTraceOptU64::default(),
+            max_total_bytes: AgentTraceOptU64::default(),
+        };
+        let mut delta_out: *mut AgentTraceReadDeltasResult = ptr::null_mut();
+        let mut err: *mut c_char = ptr::null_mut();
+        let rc = unsafe {
+            agent_trace_ffi_read_deltas(&raw const delta_input, &raw mut delta_out, &raw mut err)
+        };
+        assert_eq!(rc, 0);
+        assert!(err.is_null());
 
-        let batch2 = call_ffi(
-            agent_trace_ffi_read_deltas,
-            &json!({
-                "root_dir": trace_dir.to_str().unwrap(),
-                "harness": "claude-code",
-                "watermarks": batch1["ok"]["updated_watermarks"]
-            }),
-        );
-        assert_eq!(batch2["ok"]["lines"].as_array().unwrap().len(), 1);
+        unsafe {
+            let rr = &*delta_out;
+            assert_eq!(rr.lines_len, 3);
+
+            let normalize_input = AgentTraceNormalizeRequest {
+                lines: rr.lines,
+                lines_len: rr.lines_len,
+            };
+            let mut normalize_out: *mut AgentTraceNormalizeResult = ptr::null_mut();
+            let rc = agent_trace_ffi_normalize_deltas(
+                &raw const normalize_input,
+                &raw mut normalize_out,
+                &raw mut err,
+            );
+            assert_eq!(rc, 0);
+            assert!(err.is_null());
+
+            let nr = &*normalize_out;
+            assert_eq!(nr.steps_len, 2);
+            assert_eq!(nr.malformed_lines, 1);
+            let steps = slice::from_raw_parts(nr.steps, nr.steps_len);
+            assert_eq!(steps[0].source.as_str().unwrap(), "user");
+            assert_eq!(steps[0].message.as_str().unwrap(), "hello");
+            assert_eq!(steps[1].source.as_str().unwrap(), "agent");
+            assert_eq!(steps[1].model_name.as_str().unwrap(), "claude-sonnet-4");
+            assert!(steps[1].input_tokens.is_some);
+            assert_eq!(steps[1].input_tokens.value, 10);
+            assert_eq!(steps[1].output_tokens.value, 5);
+            agent_trace_ffi_free_normalize_result(normalize_out);
+
+            let mut f = fs::OpenOptions::new().append(true).open(&log_file).unwrap();
+            writeln!(
+                f,
+                r#"{{"type":"user","timestamp":"2026-12-25T10:00:02Z","message":{{"role":"user","content":"follow-up"}}}}"#
+            )
+            .unwrap();
+
+            let followup_input = AgentTraceReadDeltasRequest {
+                root_dir: AgentTraceStr::from_str_ref(root_str),
+                harness: AgentTraceStr::from_str_ref("claude-code"),
+                home_dir: AgentTraceStr::empty(),
+                watermarks: rr.updated_watermarks,
+                watermarks_len: rr.updated_watermarks_len,
+                max_bytes_per_stream: AgentTraceOptU64::default(),
+                max_total_bytes: AgentTraceOptU64::default(),
+            };
+            let mut followup_out: *mut AgentTraceReadDeltasResult = ptr::null_mut();
+            let rc = agent_trace_ffi_read_deltas(
+                &raw const followup_input,
+                &raw mut followup_out,
+                &raw mut err,
+            );
+            assert_eq!(rc, 0);
+            assert_eq!((*followup_out).lines_len, 1);
+
+            agent_trace_ffi_free_read_deltas_result(followup_out);
+            agent_trace_ffi_free_read_deltas_result(delta_out);
+        }
     }
 }

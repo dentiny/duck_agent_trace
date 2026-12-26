@@ -193,7 +193,6 @@ include_directories(
   src
   src/include
   "${AGENT_TRACE_RUST_DIR}/include"
-  ${CMAKE_SOURCE_DIR}/third_party/yyjson/include
   ${DUCKDB_EXTENSION_DUCK_SCHEMA_INCLUDE_PATH})
 
 set(EXTENSION_SOURCES
@@ -210,7 +209,7 @@ build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
 
 foreach(target ${EXTENSION_NAME} ${LOADABLE_EXTENSION_NAME})
   add_dependencies(${target} agent_trace_ffi_build)
-  target_link_libraries(${target} duck_schema_extension duckdb_yyjson
+  target_link_libraries(${target} duck_schema_extension
                         "${AGENT_TRACE_RUST_LIB}" ${AGENT_TRACE_RUST_SYS_LIBS})
 endforeach()
 

@@ -12,8 +12,6 @@
 
 namespace duckdb {
 
-using namespace duckdb_yyjson; // NOLINT(google-build-using-namespace)
-
 namespace {
 
 struct DiscoverBindData : public TableFunctionData {
@@ -78,31 +76,25 @@ vector<DiscoveredTraceStream> DiscoverTraceStreams(ClientContext &context, const
 	const string expanded_root = root_dir.empty() ? "" : fs.ExpandPath(root_dir);
 	const string home_dir = fs.GetHomeDirectory();
 
-	YyJsonMutDoc req_doc(yyjson_mut_doc_new(nullptr));
-	yyjson_mut_val *root = yyjson_mut_obj(req_doc.get());
-	JsonAddOptString(req_doc.get(), root, "root_dir", expanded_root);
-	JsonAddOptString(req_doc.get(), root, "harness", harness_filter);
-	JsonAddOptString(req_doc.get(), root, "home_dir", home_dir);
-	yyjson_mut_doc_set_root(req_doc.get(), root);
-
-	yyjson_val *ok = nullptr;
-	auto resp_doc = CallRustFfi(agent_trace_ffi_discover_streams, WriteJsonMutDoc(req_doc.get()), ok);
+	const AgentTraceDiscoverRequest req {ToFfiStr(expanded_root), ToFfiStr(harness_filter), ToFfiStr(home_dir)};
+	AgentTraceDiscoverResult *raw_res = nullptr;
+	char *err = nullptr;
+	const int32_t rc = agent_trace_ffi_discover_streams(&req, &raw_res, &err);
+	DiscoverResultPtr res(raw_res);
+	CheckFfiResult(rc, err);
 
 	vector<DiscoveredTraceStream> streams;
-	yyjson_val *arr = yyjson_obj_get(ok, "streams");
-	if (arr && yyjson_is_arr(arr)) {
-		streams.reserve(yyjson_arr_size(arr));
-		size_t idx = 0;
-		size_t max = 0;
-		yyjson_val *item = nullptr;
-		yyjson_arr_foreach(arr, idx, max, item) {
+	if (res && res->items && res->len > 0) {
+		streams.reserve(res->len);
+		for (size_t i = 0; i < res->len; i++) {
+			const auto &item = res->items[i];
 			DiscoveredTraceStream stream;
-			stream.file_key = JsonGetString(item, "file_key");
-			stream.harness = JsonGetString(item, "harness");
-			stream.session_id = JsonGetString(item, "session_id");
-			stream.path = JsonGetString(item, "path");
-			stream.size_bytes = JsonGetInt64(item, "size_bytes");
-			stream.mtime_ns = JsonGetInt64(item, "mtime_ns");
+			stream.file_key = FromFfiStr(item.file_key);
+			stream.harness = FromFfiStr(item.harness);
+			stream.session_id = FromFfiStr(item.session_id);
+			stream.path = FromFfiStr(item.path);
+			stream.size_bytes = static_cast<int64_t>(item.size_bytes);
+			stream.mtime_ns = item.mtime_ns;
 			streams.push_back(std::move(stream));
 		}
 	}
