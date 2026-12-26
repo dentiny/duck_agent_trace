@@ -42,7 +42,7 @@ SecretMatch LookupSecretByTypes(ClientContext &context, const string &uri, const
 }
 
 const KeyValueSecret *AsKeyValueSecret(const SecretMatch &match) {
-	if (!match.HasMatch() || !match.secret_entry || !match.secret_entry->secret) {
+	if (!match.secret_entry || !match.secret_entry->secret) {
 		return nullptr;
 	}
 	return dynamic_cast<const KeyValueSecret *>(match.secret_entry->secret.get());

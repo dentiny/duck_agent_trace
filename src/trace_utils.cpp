@@ -1,15 +1,14 @@
 #include "trace_utils.hpp"
 
 #include "duckdb/common/exception.hpp"
+#include "duckdb/common/sql_identifier.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/common/types/value.hpp"
-#include "duckdb/parser/keyword_helper.hpp"
 
 namespace duckdb {
 
 string RenderCatalogSql(std::string_view sql_template, const Identifier &catalog) {
-	return StringUtil::Replace(string(sql_template), "{{catalog}}",
-	                           KeywordHelper::WriteOptionallyQuoted(catalog.GetIdentifierName()));
+	return StringUtil::Replace(string(sql_template), "{{catalog}}", SQLIdentifier::ToString(catalog));
 }
 
 bool IsBlankString(const string &input) {
