@@ -5,15 +5,15 @@
 require agent_trace
 
 # Discover streams across built-in harnesses (codex, claude-code, cursor, antigravity)
-query TTI
-SELECT harness, session_id, is_chunked
+query TT
+SELECT harness, session_id
 FROM discover_agent_trace_files(root := 'test/data/traces')
 ORDER BY harness, session_id;
 ----
-antigravity	sess-ag-1	true
-claude-code	sess-claude-1	false
-codex	01a295a5-113b-7663-8592-11d9a028de20	false
-cursor	sess-cursor-1	false
+antigravity	sess-ag-1
+claude-code	sess-claude-1
+codex	01a295a5-113b-7663-8592-11d9a028de20
+cursor	sess-cursor-1
 
 # Initialize sync_state schema
 query TTI
@@ -21,11 +21,10 @@ CALL migrate_agent_trace_schema(scope := 'sync_state');
 ----
 memory	sync_state	1
 
-# Read deltas: stitches Antigravity chunks and holds back incomplete trailing line in Codex
+# Read deltas: Antigravity stitches chunks via its opaque cursor_token; Codex holds back incomplete trailing line
 query TTIT
 SELECT harness, session_id, generation, line
-FROM read_agent_trace_deltas(root := 'test/data/traces', commit := true)
-ORDER BY harness, chunk_name, line_offset;
+FROM read_agent_trace_deltas(root := 'test/data/traces', commit := true);
 ----
 antigravity	sess-ag-1	1	{"step":1}
 antigravity	sess-ag-1	1	{"step":2,"text":"hello world"}

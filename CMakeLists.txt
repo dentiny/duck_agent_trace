@@ -102,7 +102,8 @@ include_directories(
   ${CMAKE_SOURCE_DIR}/third_party/mbedtls/include)
 
 set(EXTENSION_SOURCES src/agent_trace_extension.cpp src/schema_migration.cpp
-                      src/trace_delta_reader.cpp src/trace_discovery.cpp)
+                      src/trace_delta_reader.cpp src/trace_discovery.cpp
+                      src/trace_harness.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
