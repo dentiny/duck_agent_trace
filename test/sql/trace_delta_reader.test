@@ -11,7 +11,7 @@ query TTI
 SELECT catalog, scope, schema_version
 FROM migrate_agent_trace_schema(catalog := 'trace_state', scope := 'sync_state');
 ----
-trace_state	sync_state	1
+trace_state	sync_state	2
 
 # Initial delta read across built-in fixtures: stitches Antigravity cross-chunk line and holds back Codex incomplete trailing line.
 query TTIT

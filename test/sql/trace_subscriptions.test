@@ -1,0 +1,138 @@
+# name: test/sql/trace_subscriptions.test
+# description: Test multi-subscription CRUD, auto-migration, validation, and per-subscription watermark isolation
+# group: [sql]
+
+require agent_trace
+
+statement ok
+ATTACH ':memory:' AS sub_state;
+
+# First subscribe auto-migrates sync_state schema to v2 with zero prior ceremony
+query TTTTIIT
+SELECT name, harness, lance_uri, user_id, poll_interval_ms, max_steps_per_segment, enabled
+FROM agent_trace_subscribe(
+    state_catalog := 'sub_state',
+    name := 'local_all',
+    root_dir := 'test/data/traces',
+    lance_uri := '{TEST_DIR}/all.lance',
+    user_id := 'alice',
+    compact_every_flushes := 5,
+    compact_min_fragments := 4
+);
+----
+local_all	NULL	{TEST_DIR}/all.lance	alice	5000	100	true
+
+# Register a second concurrent subscription with a scalar harness filter and distinct destination
+query TTTTIIT
+SELECT name, harness, lance_uri, user_id, poll_interval_ms, max_steps_per_segment, enabled
+FROM agent_trace_subscribe(
+    state_catalog := 'sub_state',
+    name := 'team_codex',
+    root_dir := 'test/data/traces/.codex/sessions',
+    harness := 'codex',
+    lance_uri := 's3://team-bucket/codex.lance',
+    quack_uri := 'https://quack.example/api',
+    poll_interval_ms := 2000,
+    max_steps_per_segment := 50,
+    opt_in_training := true
+);
+----
+team_codex	codex	s3://team-bucket/codex.lance	NULL	2000	50	true
+
+# Upsert existing subscription updates config in place without duplicating rows
+query TTII
+SELECT name, harness, poll_interval_ms, compact_min_fragments
+FROM agent_trace_subscribe(
+    state_catalog := 'sub_state',
+    name := 'local_all',
+    root_dir := 'test/data/traces',
+    lance_uri := '{TEST_DIR}/all.lance',
+    poll_interval_ms := 1000,
+    compact_min_fragments := 8
+);
+----
+local_all	NULL	1000	8
+
+# List all subscriptions ordered by name
+query TTTI
+SELECT name, harness, quack_uri, poll_interval_ms
+FROM agent_trace_subscriptions(state_catalog := 'sub_state')
+ORDER BY name;
+----
+local_all	NULL	NULL	1000
+team_codex	codex	https://quack.example/api	2000
+
+# Per-subscription watermark isolation: committing local_all does not advance team_codex
+query I
+SELECT count(*)
+FROM read_agent_trace_deltas(
+    state_catalog := 'sub_state',
+    subscription := 'local_all',
+    root_dir := 'test/data/traces',
+    commit := true
+);
+----
+7
+
+query I
+SELECT count(*)
+FROM read_agent_trace_deltas(
+    state_catalog := 'sub_state',
+    subscription := 'local_all',
+    root_dir := 'test/data/traces',
+    commit := true
+);
+----
+0
+
+query I
+SELECT count(*)
+FROM read_agent_trace_deltas(
+    state_catalog := 'sub_state',
+    subscription := 'team_codex',
+    root_dir := 'test/data/traces/.codex/sessions',
+    harness := 'codex',
+    commit := true
+);
+----
+2
+
+# Unsubscribe without purge_state keeps watermarks
+query TTII
+SELECT name, removed, watermarks_purged, cursors_purged
+FROM agent_trace_unsubscribe(state_catalog := 'sub_state', name := 'team_codex', purge_state := false);
+----
+team_codex	true	0	0
+
+query I
+SELECT count(*) FROM sub_state.agent_trace_state.file_watermarks WHERE subscription_name = 'team_codex';
+----
+1
+
+# Unsubscribe with purge_state := true deletes subscription AND its scoped watermarks
+query TTII
+SELECT name, removed, watermarks_purged, cursors_purged
+FROM agent_trace_unsubscribe(state_catalog := 'sub_state', name := 'local_all', purge_state := true);
+----
+local_all	true	4	0
+
+query I
+SELECT count(*) FROM sub_state.agent_trace_state.file_watermarks WHERE subscription_name = 'local_all';
+----
+0
+
+# Validation errors
+statement error
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', lance_uri := '/tmp/a.lance');
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', lance_uri := '/tmp/a.lance', poll_interval_ms := 10);
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', lance_uri := '/tmp/a.lance', compact_min_fragments := 1);
+----
+Invalid Input Error
