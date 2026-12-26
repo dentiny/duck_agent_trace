@@ -183,14 +183,14 @@ void DefineSubscriptionColumns(vector<LogicalType> &types, vector<Identifier> &n
 	names = {"name", "source", "lance", "user_id", "poll_interval_ms", "created_at", "updated_at"};
 }
 
-void WriteSubscriptionRow(DataChunk &output, idx_t row_idx, const TraceSubscriptionConfig &sub) {
-	output.SetValue(0, row_idx, Value(sub.name));
-	output.SetValue(1, row_idx, ToSourceStructValue(sub.source));
-	output.SetValue(2, row_idx, ToLanceStructValue(sub.lance));
-	output.SetValue(3, row_idx, NullableVarchar(sub.user_id));
-	output.SetValue(4, row_idx, Value::BIGINT(sub.poll_interval_ms));
-	output.SetValue(5, row_idx, sub.created_at);
-	output.SetValue(6, row_idx, sub.updated_at);
+void AppendSubscriptionRow(DataChunk &output, const TraceSubscriptionConfig &sub) {
+	output.data[0].Append(Value(sub.name));
+	output.data[1].Append(ToSourceStructValue(sub.source));
+	output.data[2].Append(ToLanceStructValue(sub.lance));
+	output.data[3].Append(NullableVarchar(sub.user_id));
+	output.data[4].Append(Value::BIGINT(sub.poll_interval_ms));
+	output.data[5].Append(sub.created_at);
+	output.data[6].Append(sub.updated_at);
 }
 
 vector<TraceSubscriptionConfig> LoadSubscriptionsOnConnection(Connection &conn, const Identifier &state_catalog,
@@ -311,7 +311,7 @@ unique_ptr<GlobalTableFunctionState> InitSubscribe(ClientContext &, TableFunctio
 void SubscribeFunction(ClientContext &context, TableFunctionInput &input, DataChunk &output) {
 	auto &state = input.global_state->Cast<SubscribeState>();
 	if (state.done) {
-		output.SetCardinality(0);
+		output.CheckCardinality(0);
 		return;
 	}
 	if (!context.transaction.IsAutoCommit()) {
@@ -347,8 +347,8 @@ void SubscribeFunction(ClientContext &context, TableFunctionInput &input, DataCh
 	if (rows.size() != 1) {
 		throw InternalException("Failed to reload subscription '%s' after upsert", cfg.name);
 	}
-	WriteSubscriptionRow(output, 0, rows[0]);
-	output.SetCardinality(1);
+	AppendSubscriptionRow(output, rows[0]);
+	output.CheckCardinality(1);
 	state.done = true;
 }
 
@@ -417,7 +417,7 @@ unique_ptr<GlobalTableFunctionState> InitUpdateSubscription(ClientContext &, Tab
 void UpdateSubscriptionFunction(ClientContext &context, TableFunctionInput &input, DataChunk &output) {
 	auto &state = input.global_state->Cast<UpdateSubscriptionState>();
 	if (state.done) {
-		output.SetCardinality(0);
+		output.CheckCardinality(0);
 		return;
 	}
 	if (!context.transaction.IsAutoCommit()) {
@@ -468,8 +468,8 @@ void UpdateSubscriptionFunction(ClientContext &context, TableFunctionInput &inpu
 		tx.Commit();
 	}
 
-	WriteSubscriptionRow(output, 0, updated);
-	output.SetCardinality(1);
+	AppendSubscriptionRow(output, updated);
+	output.CheckCardinality(1);
 	state.done = true;
 }
 
@@ -519,7 +519,7 @@ unique_ptr<GlobalTableFunctionState> InitUnsubscribe(ClientContext &, TableFunct
 void UnsubscribeFunction(ClientContext &context, TableFunctionInput &input, DataChunk &output) {
 	auto &state = input.global_state->Cast<UnsubscribeState>();
 	if (state.done) {
-		output.SetCardinality(0);
+		output.CheckCardinality(0);
 		return;
 	}
 	if (!context.transaction.IsAutoCommit()) {
@@ -542,11 +542,11 @@ void UnsubscribeFunction(ClientContext &context, TableFunctionInput &input, Data
 	}
 	tx.Commit();
 
-	output.SetValue(0, 0, Value(bind_data.name));
-	output.SetValue(1, 0, Value::BOOLEAN(removed_rows > 0));
-	output.SetValue(2, 0, Value::BIGINT(wms_purged));
-	output.SetValue(3, 0, Value::BIGINT(cursors_purged));
-	output.SetCardinality(1);
+	output.data[0].Append(Value(bind_data.name));
+	output.data[1].Append(Value::BOOLEAN(removed_rows > 0));
+	output.data[2].Append(Value::BIGINT(wms_purged));
+	output.data[3].Append(Value::BIGINT(cursors_purged));
+	output.CheckCardinality(1);
 	state.done = true;
 }
 
@@ -594,10 +594,10 @@ void ListSubscriptionsFunction(ClientContext &context, TableFunctionInput &input
 	}
 	const idx_t count = MinValue<idx_t>(state.rows.size() - state.offset, STANDARD_VECTOR_SIZE);
 	for (idx_t i = 0; i < count; i++) {
-		WriteSubscriptionRow(output, i, state.rows[state.offset + i]);
+		AppendSubscriptionRow(output, state.rows[state.offset + i]);
 	}
 	state.offset += count;
-	output.SetCardinality(count);
+	output.CheckCardinality(count);
 }
 
 } // namespace

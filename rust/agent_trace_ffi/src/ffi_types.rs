@@ -4,6 +4,8 @@ use std::ffi::{c_char, c_void};
 use std::ptr;
 use std::slice;
 
+use agent_trace_tail::FileWatermarkState;
+
 /// Non-owning UTF-8 byte slice across the C-ABI boundary.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -119,6 +121,13 @@ impl<T: Copy> AgentTraceOpt<T> {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
+pub struct AgentTraceKV {
+    pub key: AgentTraceStr,
+    pub value: AgentTraceStr,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
 pub struct AgentTraceDiscoverRequest {
     pub root_dir: AgentTraceStr,
     pub harness: AgentTraceStr,
@@ -156,6 +165,31 @@ pub struct AgentTraceWatermark {
     pub prefix_4k_sha256: AgentTraceStr,
     pub last_mtime_ns: i64,
     pub last_size: u64,
+}
+
+impl AgentTraceWatermark {
+    pub fn from_state(arena: &mut StringArena, wm: FileWatermarkState) -> Self {
+        Self {
+            file_key: arena.push(wm.file_key),
+            harness: arena.push(wm.harness),
+            session_id: arena.push(wm.session_id),
+            generation: wm.generation,
+            acked_offset: wm.acked_offset,
+            cursor_token: arena.push_opt(wm.cursor_token),
+            prefix_4k_sha256: arena.push_opt(wm.prefix_4k_sha256),
+            last_mtime_ns: wm.last_mtime_ns,
+            last_size: wm.last_size,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct AgentTraceSessionCursor {
+    pub harness: AgentTraceStr,
+    pub session_id: AgentTraceStr,
+    pub flushed_step_idx: i64,
+    pub next_segment_idx: u32,
 }
 
 #[repr(C)]
@@ -231,6 +265,76 @@ pub struct AgentTraceNormalizeResult {
     pub owner: *mut c_void,
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct AgentTraceSyncLanceRequest {
+    pub root_dir: AgentTraceStr,
+    pub harness: AgentTraceStr,
+    pub home_dir: AgentTraceStr,
+    pub lance_uri: AgentTraceStr,
+    pub storage_options: *const AgentTraceKV,
+    pub storage_options_len: usize,
+    pub user_id: AgentTraceStr,
+    pub max_steps_per_segment: u32,
+    pub compact_min_fragments: AgentTraceOpt<u64>,
+    pub watermarks: *const AgentTraceWatermark,
+    pub watermarks_len: usize,
+    pub cursors: *const AgentTraceSessionCursor,
+    pub cursors_len: usize,
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct AgentTraceSyncLanceResult {
+    pub lines_read: u64,
+    pub steps_normalized: u64,
+    pub malformed_lines: u64,
+    pub segments_written: u64,
+    pub lance_version: AgentTraceOpt<u64>,
+    pub compacted: bool,
+    pub updated_watermarks: *const AgentTraceWatermark,
+    pub updated_watermarks_len: usize,
+    pub updated_cursors: *const AgentTraceSessionCursor,
+    pub updated_cursors_len: usize,
+    pub owner: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct AgentTraceLanceTargetRequest {
+    pub lance_uri: AgentTraceStr,
+    pub storage_options: *const AgentTraceKV,
+    pub storage_options_len: usize,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AgentTraceDatasetStats {
+    pub exists: bool,
+    pub lance_version: u64,
+    pub row_count: u64,
+    pub fragment_count: u64,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct AgentTraceCompactRequest {
+    pub lance_uri: AgentTraceStr,
+    pub storage_options: *const AgentTraceKV,
+    pub storage_options_len: usize,
+    pub target_rows_per_fragment: AgentTraceOpt<u64>,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AgentTraceCompactionReport {
+    pub fragments_removed: u64,
+    pub fragments_added: u64,
+    pub files_removed: u64,
+    pub files_added: u64,
+    pub lance_version: u64,
+}
+
 /// Backing storage kept alive for the lifetime of an FFI result handle.
 #[derive(Debug)]
 pub struct SingleSliceOwner<T> {
@@ -243,5 +347,13 @@ pub struct SingleSliceOwner<T> {
 pub struct ReadDeltasOwner {
     pub lines: Box<[AgentTraceDeltaLine]>,
     pub watermarks: Box<[AgentTraceWatermark]>,
+    pub arena: StringArena,
+}
+
+/// Backing storage kept alive for [`AgentTraceSyncLanceResult`].
+#[derive(Debug)]
+pub struct SyncLanceOwner {
+    pub watermarks: Box<[AgentTraceWatermark]>,
+    pub cursors: Box<[AgentTraceSessionCursor]>,
     pub arena: StringArena,
 }
