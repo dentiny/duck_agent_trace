@@ -7,25 +7,9 @@
 
 namespace duckdb {
 
-class Connection;
 class Value;
 
 inline constexpr const char *DEFAULT_SUBSCRIPTION_NAME = "__default__";
-
-// RAII transaction guard over an internal DuckDB Connection; rolls back automatically unless Commit() is called.
-class ScopedTransaction {
-public:
-	explicit ScopedTransaction(Connection &conn_p);
-	~ScopedTransaction();
-	ScopedTransaction(const ScopedTransaction &) = delete;
-	ScopedTransaction &operator=(const ScopedTransaction &) = delete;
-
-	void Commit();
-
-private:
-	Connection &conn;
-	bool committed = false;
-};
 
 // Substitutes `{{catalog}}` in an embedded SQL template with an optionally quoted catalog identifier.
 string RenderCatalogSql(std::string_view sql_template, const Identifier &catalog);

@@ -11,6 +11,7 @@
 #include "duckdb/main/query_result.hpp"
 #include "duckdb/transaction/transaction_context.hpp"
 #include "schema_migration.hpp"
+#include "scoped_transaction.hpp"
 #include "trace_utils.hpp"
 
 #include <utility>
@@ -23,12 +24,20 @@ Value NullableVarchar(const string &val) {
 	return val.empty() ? Value(LogicalType::VARCHAR) : Value(val);
 }
 
-Value NullableInt32(bool has_val, int32_t val) {
-	return has_val ? Value::INTEGER(val) : Value(LogicalType::INTEGER);
+Value NullableInt32(std::optional<int32_t> val) {
+	return val ? Value::INTEGER(*val) : Value(LogicalType::INTEGER);
 }
 
-Value NullableInt64(bool has_val, int64_t val) {
-	return has_val ? Value::BIGINT(val) : Value(LogicalType::BIGINT);
+Value NullableInt64(std::optional<int64_t> val) {
+	return val ? Value::BIGINT(*val) : Value(LogicalType::BIGINT);
+}
+
+std::optional<int32_t> ExtractOptInt32(const Value &val) {
+	return val.IsNull() ? std::nullopt : std::optional<int32_t>(IntegerValue::Get(val));
+}
+
+std::optional<int64_t> ExtractOptInt64(const Value &val) {
+	return val.IsNull() ? std::nullopt : std::optional<int64_t>(BigIntValue::Get(val));
 }
 
 string ExtractOptString(const Value &val) {
@@ -39,9 +48,8 @@ void DefineSubscriptionColumns(vector<LogicalType> &types, vector<Identifier> &n
 	types = {LogicalType::VARCHAR,      LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR,
 	         LogicalType::VARCHAR,      LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR,
 	         LogicalType::VARCHAR,      LogicalType::BIGINT,  LogicalType::INTEGER, LogicalType::BIGINT,
-	         LogicalType::VARCHAR,      LogicalType::BOOLEAN, LogicalType::INTEGER, LogicalType::INTEGER,
-	         LogicalType::BIGINT,       LogicalType::INTEGER, LogicalType::INTEGER, LogicalType::TIMESTAMP_TZ,
-	         LogicalType::BOOLEAN};
+	         LogicalType::BOOLEAN,      LogicalType::INTEGER, LogicalType::INTEGER, LogicalType::BIGINT,
+	         LogicalType::INTEGER,      LogicalType::INTEGER, LogicalType::TIMESTAMP_TZ, LogicalType::BOOLEAN};
 	names = {"name",
 	         "root_dir",
 	         "harness",
@@ -54,7 +62,6 @@ void DefineSubscriptionColumns(vector<LogicalType> &types, vector<Identifier> &n
 	         "poll_interval_ms",
 	         "max_steps_per_segment",
 	         "max_bytes_per_segment",
-	         "redaction_version",
 	         "opt_in_training",
 	         "compact_every_flushes",
 	         "compact_min_fragments",
@@ -77,17 +84,15 @@ void WriteSubscriptionRow(DataChunk &output, idx_t row_idx, const TraceSubscript
 	output.SetValue(8, row_idx, NullableVarchar(sub.cluster));
 	output.SetValue(9, row_idx, Value::BIGINT(sub.poll_interval_ms));
 	output.SetValue(10, row_idx, Value::INTEGER(sub.max_steps_per_segment));
-	output.SetValue(11, row_idx, NullableInt64(sub.has_max_bytes_per_segment, sub.max_bytes_per_segment));
-	output.SetValue(12, row_idx, Value(sub.redaction_version));
-	output.SetValue(13, row_idx, Value::BOOLEAN(sub.opt_in_training));
-	output.SetValue(14, row_idx, NullableInt32(sub.has_compact_every_flushes, sub.compact_every_flushes));
-	output.SetValue(15, row_idx, NullableInt32(sub.has_compact_min_fragments, sub.compact_min_fragments));
-	output.SetValue(16, row_idx, NullableInt64(sub.has_compact_interval_sec, sub.compact_interval_sec));
-	output.SetValue(17, row_idx,
-	                NullableInt32(sub.has_compact_target_rows_per_fragment, sub.compact_target_rows_per_fragment));
-	output.SetValue(18, row_idx, Value::INTEGER(sub.flushes_since_compact));
-	output.SetValue(19, row_idx, sub.last_compact_at);
-	output.SetValue(20, row_idx, Value::BOOLEAN(sub.enabled));
+	output.SetValue(11, row_idx, NullableInt64(sub.max_bytes_per_segment));
+	output.SetValue(12, row_idx, Value::BOOLEAN(sub.opt_in_training));
+	output.SetValue(13, row_idx, NullableInt32(sub.compact_every_flushes));
+	output.SetValue(14, row_idx, NullableInt32(sub.compact_min_fragments));
+	output.SetValue(15, row_idx, NullableInt64(sub.compact_interval_sec));
+	output.SetValue(16, row_idx, NullableInt32(sub.compact_target_rows_per_fragment));
+	output.SetValue(17, row_idx, Value::INTEGER(sub.flushes_since_compact));
+	output.SetValue(18, row_idx, sub.last_compact_at);
+	output.SetValue(19, row_idx, Value::BOOLEAN(sub.enabled));
 }
 
 int64_t ExecuteDeleteCount(Connection &conn, std::string_view sql_template, const Identifier &catalog,
@@ -165,14 +170,12 @@ unique_ptr<FunctionData> BindSubscribe(ClientContext &context, TableFunctionBind
 			}
 		} else if (param_name == "max_bytes_per_segment") {
 			if (!val.IsNull()) {
-				data->config.has_max_bytes_per_segment = true;
-				data->config.max_bytes_per_segment = BigIntValue::Get(val);
-				if (data->config.max_bytes_per_segment <= 0) {
+				const auto parsed = BigIntValue::Get(val);
+				if (parsed <= 0) {
 					throw InvalidInputException("max_bytes_per_segment must be > 0");
 				}
+				data->config.max_bytes_per_segment = parsed;
 			}
-		} else if (param_name == "redaction_version") {
-			data->config.redaction_version = ParseNonBlankString(val, "redaction_version");
 		} else if (param_name == "opt_in_training") {
 			if (val.IsNull()) {
 				throw InvalidInputException("opt_in_training must not be NULL");
@@ -180,35 +183,35 @@ unique_ptr<FunctionData> BindSubscribe(ClientContext &context, TableFunctionBind
 			data->config.opt_in_training = BooleanValue::Get(val);
 		} else if (param_name == "compact_every_flushes") {
 			if (!val.IsNull()) {
-				data->config.has_compact_every_flushes = true;
-				data->config.compact_every_flushes = IntegerValue::Get(val);
-				if (data->config.compact_every_flushes <= 0) {
+				const auto parsed = IntegerValue::Get(val);
+				if (parsed <= 0) {
 					throw InvalidInputException("compact_every_flushes must be > 0");
 				}
+				data->config.compact_every_flushes = parsed;
 			}
 		} else if (param_name == "compact_min_fragments") {
 			if (!val.IsNull()) {
-				data->config.has_compact_min_fragments = true;
-				data->config.compact_min_fragments = IntegerValue::Get(val);
-				if (data->config.compact_min_fragments < 2) {
+				const auto parsed = IntegerValue::Get(val);
+				if (parsed < 2) {
 					throw InvalidInputException("compact_min_fragments must be >= 2");
 				}
+				data->config.compact_min_fragments = parsed;
 			}
 		} else if (param_name == "compact_interval_sec") {
 			if (!val.IsNull()) {
-				data->config.has_compact_interval_sec = true;
-				data->config.compact_interval_sec = BigIntValue::Get(val);
-				if (data->config.compact_interval_sec <= 0) {
+				const auto parsed = BigIntValue::Get(val);
+				if (parsed <= 0) {
 					throw InvalidInputException("compact_interval_sec must be > 0");
 				}
+				data->config.compact_interval_sec = parsed;
 			}
 		} else if (param_name == "compact_target_rows_per_fragment") {
 			if (!val.IsNull()) {
-				data->config.has_compact_target_rows_per_fragment = true;
-				data->config.compact_target_rows_per_fragment = IntegerValue::Get(val);
-				if (data->config.compact_target_rows_per_fragment <= 0) {
+				const auto parsed = IntegerValue::Get(val);
+				if (parsed <= 0) {
 					throw InvalidInputException("compact_target_rows_per_fragment must be > 0");
 				}
+				data->config.compact_target_rows_per_fragment = parsed;
 			}
 		} else if (param_name == "enabled") {
 			if (val.IsNull()) {
@@ -269,13 +272,12 @@ void SubscribeFunction(ClientContext &context, TableFunctionInput &input, DataCh
 		    NullableVarchar(cfg.cluster),
 		    Value::BIGINT(cfg.poll_interval_ms),
 		    Value::INTEGER(cfg.max_steps_per_segment),
-		    NullableInt64(cfg.has_max_bytes_per_segment, cfg.max_bytes_per_segment),
-		    Value(cfg.redaction_version),
+		    NullableInt64(cfg.max_bytes_per_segment),
 		    Value::BOOLEAN(cfg.opt_in_training),
-		    NullableInt32(cfg.has_compact_every_flushes, cfg.compact_every_flushes),
-		    NullableInt32(cfg.has_compact_min_fragments, cfg.compact_min_fragments),
-		    NullableInt64(cfg.has_compact_interval_sec, cfg.compact_interval_sec),
-		    NullableInt32(cfg.has_compact_target_rows_per_fragment, cfg.compact_target_rows_per_fragment),
+		    NullableInt32(cfg.compact_every_flushes),
+		    NullableInt32(cfg.compact_min_fragments),
+		    NullableInt64(cfg.compact_interval_sec),
+		    NullableInt32(cfg.compact_target_rows_per_fragment),
 		    Value::BOOLEAN(cfg.enabled),
 		};
 		auto res = stmt->Execute(params);
@@ -451,31 +453,15 @@ vector<TraceSubscriptionConfig> LoadSubscriptions(ClientContext &context, const 
 			sub.cluster = ExtractOptString(chunk->GetValue(8, row));
 			sub.poll_interval_ms = BigIntValue::Get(chunk->GetValue(9, row));
 			sub.max_steps_per_segment = IntegerValue::Get(chunk->GetValue(10, row));
-			if (const auto v = chunk->GetValue(11, row); !v.IsNull()) {
-				sub.has_max_bytes_per_segment = true;
-				sub.max_bytes_per_segment = BigIntValue::Get(v);
-			}
-			sub.redaction_version = StringValue::Get(chunk->GetValue(12, row));
-			sub.opt_in_training = BooleanValue::Get(chunk->GetValue(13, row));
-			if (const auto v = chunk->GetValue(14, row); !v.IsNull()) {
-				sub.has_compact_every_flushes = true;
-				sub.compact_every_flushes = IntegerValue::Get(v);
-			}
-			if (const auto v = chunk->GetValue(15, row); !v.IsNull()) {
-				sub.has_compact_min_fragments = true;
-				sub.compact_min_fragments = IntegerValue::Get(v);
-			}
-			if (const auto v = chunk->GetValue(16, row); !v.IsNull()) {
-				sub.has_compact_interval_sec = true;
-				sub.compact_interval_sec = BigIntValue::Get(v);
-			}
-			if (const auto v = chunk->GetValue(17, row); !v.IsNull()) {
-				sub.has_compact_target_rows_per_fragment = true;
-				sub.compact_target_rows_per_fragment = IntegerValue::Get(v);
-			}
-			sub.flushes_since_compact = IntegerValue::Get(chunk->GetValue(18, row));
-			sub.last_compact_at = chunk->GetValue(19, row);
-			sub.enabled = BooleanValue::Get(chunk->GetValue(20, row));
+			sub.max_bytes_per_segment = ExtractOptInt64(chunk->GetValue(11, row));
+			sub.opt_in_training = BooleanValue::Get(chunk->GetValue(12, row));
+			sub.compact_every_flushes = ExtractOptInt32(chunk->GetValue(13, row));
+			sub.compact_min_fragments = ExtractOptInt32(chunk->GetValue(14, row));
+			sub.compact_interval_sec = ExtractOptInt64(chunk->GetValue(15, row));
+			sub.compact_target_rows_per_fragment = ExtractOptInt32(chunk->GetValue(16, row));
+			sub.flushes_since_compact = IntegerValue::Get(chunk->GetValue(17, row));
+			sub.last_compact_at = chunk->GetValue(18, row);
+			sub.enabled = BooleanValue::Get(chunk->GetValue(19, row));
 			rows.push_back(std::move(sub));
 		}
 	}
@@ -498,7 +484,6 @@ void RegisterTraceSubscriptions(ExtensionLoader &loader) {
 		options.Add("poll_interval_ms", LogicalType::BIGINT);
 		options.Add("max_steps_per_segment", LogicalType::INTEGER);
 		options.Add("max_bytes_per_segment", LogicalType::BIGINT);
-		options.Add("redaction_version", LogicalType::VARCHAR);
 		options.Add("opt_in_training", LogicalType::BOOLEAN);
 		options.Add("compact_every_flushes", LogicalType::INTEGER);
 		options.Add("compact_min_fragments", LogicalType::INTEGER);

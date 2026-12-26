@@ -199,6 +199,7 @@ set(EXTENSION_SOURCES
     src/agent_trace_extension.cpp
     src/rust_ffi.cpp
     src/schema_migration.cpp
+    src/scoped_transaction.cpp
     src/trace_delta_reader.cpp
     src/trace_discovery.cpp
     src/trace_normalizer.cpp

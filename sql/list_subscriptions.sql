@@ -11,7 +11,6 @@ SELECT
     poll_interval_ms,
     max_steps_per_segment,
     max_bytes_per_segment,
-    redaction_version,
     opt_in_training,
     compact_every_flushes,
     compact_min_fragments,

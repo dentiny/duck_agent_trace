@@ -20,7 +20,7 @@ FROM agent_trace_subscribe(
     compact_min_fragments := 4
 );
 ----
-local_all	NULL	{TEST_DIR}/all.lance	alice	5000	100	true
+local_all	NULL	{TEST_DIR}/all.lance	alice	300000	100	true
 
 # Register a second concurrent subscription with a scalar harness filter and distinct destination
 query TTTTIIT

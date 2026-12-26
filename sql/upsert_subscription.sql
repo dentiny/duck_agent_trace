@@ -11,7 +11,6 @@ INSERT INTO {{catalog}}.agent_trace_state.subscriptions (
     poll_interval_ms,
     max_steps_per_segment,
     max_bytes_per_segment,
-    redaction_version,
     opt_in_training,
     compact_every_flushes,
     compact_min_fragments,
@@ -23,7 +22,7 @@ INSERT INTO {{catalog}}.agent_trace_state.subscriptions (
 )
 VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-    $11, $12, $13, $14, $15, $16, $17, $18, $19, now(), now()
+    $11, $12, $13, $14, $15, $16, $17, $18, now(), now()
 )
 ON CONFLICT (name) DO UPDATE SET
     root_dir = EXCLUDED.root_dir,
@@ -37,7 +36,6 @@ ON CONFLICT (name) DO UPDATE SET
     poll_interval_ms = EXCLUDED.poll_interval_ms,
     max_steps_per_segment = EXCLUDED.max_steps_per_segment,
     max_bytes_per_segment = EXCLUDED.max_bytes_per_segment,
-    redaction_version = EXCLUDED.redaction_version,
     opt_in_training = EXCLUDED.opt_in_training,
     compact_every_flushes = EXCLUDED.compact_every_flushes,
     compact_min_fragments = EXCLUDED.compact_min_fragments,

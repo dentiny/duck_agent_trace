@@ -12,6 +12,7 @@
 #include "duckdb/main/prepared_statement.hpp"
 #include "duckdb/main/query_result.hpp"
 #include "duckdb/transaction/transaction_context.hpp"
+#include "scoped_transaction.hpp"
 #include "trace_utils.hpp"
 
 #include <utility>

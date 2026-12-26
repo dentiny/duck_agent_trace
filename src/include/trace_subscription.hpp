@@ -6,6 +6,7 @@
 #include "duckdb/common/vector.hpp"
 
 #include <cstdint>
+#include <optional>
 
 namespace duckdb {
 
@@ -24,20 +25,14 @@ struct TraceSubscriptionConfig {
 	string owner_email;
 	string host_id;
 	string cluster;
-	int64_t poll_interval_ms = 5000;
+	int64_t poll_interval_ms = 300000;
 	int32_t max_steps_per_segment = 100;
-	bool has_max_bytes_per_segment = false;
-	int64_t max_bytes_per_segment = 0;
-	string redaction_version = "v1";
+	std::optional<int64_t> max_bytes_per_segment;
 	bool opt_in_training = false;
-	bool has_compact_every_flushes = false;
-	int32_t compact_every_flushes = 0;
-	bool has_compact_min_fragments = false;
-	int32_t compact_min_fragments = 0;
-	bool has_compact_interval_sec = false;
-	int64_t compact_interval_sec = 0;
-	bool has_compact_target_rows_per_fragment = false;
-	int32_t compact_target_rows_per_fragment = 0;
+	std::optional<int32_t> compact_every_flushes;
+	std::optional<int32_t> compact_min_fragments;
+	std::optional<int64_t> compact_interval_sec;
+	std::optional<int32_t> compact_target_rows_per_fragment;
 	int32_t flushes_since_compact = 0;
 	Value last_compact_at = Value(LogicalType::TIMESTAMP_TZ);
 	bool enabled = true;
