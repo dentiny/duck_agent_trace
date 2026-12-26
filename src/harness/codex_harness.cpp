@@ -18,7 +18,7 @@ string CodexHarness::ExtractSessionId(const string &file_path, const vector<stri
 	if (stem.size() >= UUID::STRING_SIZE) {
 		const string tail = stem.substr(stem.size() - UUID::STRING_SIZE);
 		hugeint_t parsed_uuid;
-		if (UUID::FromString(string_t(tail), parsed_uuid, true)) {
+		if (UUID::FromString(tail, parsed_uuid, true)) {
 			return tail;
 		}
 	}

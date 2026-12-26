@@ -12,6 +12,58 @@ set(CMAKE_CXX_STANDARD
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Build the Rust FFI staticlib (`agent-trace-tail` + `agent-trace-core` + `agent-trace-lance`).
+find_program(CARGO_EXECUTABLE cargo REQUIRED)
+set(AGENT_TRACE_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rust/agent_trace_ffi")
+set(AGENT_TRACE_CARGO_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/cargo-target")
+
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set(AGENT_TRACE_CARGO_PROFILE "debug")
+  set(AGENT_TRACE_CARGO_FLAGS "")
+else()
+  set(AGENT_TRACE_CARGO_PROFILE "release")
+  set(AGENT_TRACE_CARGO_FLAGS "--release")
+endif()
+
+if(WIN32)
+  set(AGENT_TRACE_RUST_LIB
+      "${AGENT_TRACE_CARGO_TARGET_DIR}/${AGENT_TRACE_CARGO_PROFILE}/agent_trace_ffi.lib")
+else()
+  set(AGENT_TRACE_RUST_LIB
+      "${AGENT_TRACE_CARGO_TARGET_DIR}/${AGENT_TRACE_CARGO_PROFILE}/libagent_trace_ffi.a")
+endif()
+
+file(GLOB_RECURSE AGENT_TRACE_RUST_SOURCES CONFIGURE_DEPENDS
+     "${AGENT_TRACE_RUST_DIR}/Cargo.toml"
+     "${AGENT_TRACE_RUST_DIR}/Cargo.lock"
+     "${AGENT_TRACE_RUST_DIR}/src/*.rs"
+     "${AGENT_TRACE_RUST_DIR}/include/*.h")
+
+add_custom_command(
+  OUTPUT "${AGENT_TRACE_RUST_LIB}"
+  COMMAND
+    ${CMAKE_COMMAND} -E env
+    "CARGO_TARGET_DIR=${AGENT_TRACE_CARGO_TARGET_DIR}"
+    "${CARGO_EXECUTABLE}" build --lib ${AGENT_TRACE_CARGO_FLAGS}
+    --manifest-path "${AGENT_TRACE_RUST_DIR}/Cargo.toml"
+  DEPENDS ${AGENT_TRACE_RUST_SOURCES}
+  WORKING_DIRECTORY "${AGENT_TRACE_RUST_DIR}"
+  COMMENT "Building Rust staticlib agent_trace_ffi (${AGENT_TRACE_CARGO_PROFILE})"
+  VERBATIM)
+
+add_custom_target(agent_trace_ffi_build DEPENDS "${AGENT_TRACE_RUST_LIB}")
+
+set(AGENT_TRACE_RUST_SYS_LIBS "")
+if(APPLE)
+  list(APPEND AGENT_TRACE_RUST_SYS_LIBS
+       "-framework Security" "-framework SystemConfiguration"
+       "-framework CoreFoundation" iconv)
+elseif(WIN32)
+  list(APPEND AGENT_TRACE_RUST_SYS_LIBS ws2_32 userenv bcrypt ntdll advapi32)
+else()
+  list(APPEND AGENT_TRACE_RUST_SYS_LIBS pthread dl m)
+endif()
+
 # Embed paired roll-forward / rollback migration SQL files for duck_schema.
 set(EMBEDDED_MIGRATIONS_HEADER
     "${CMAKE_CURRENT_BINARY_DIR}/agent_trace_embedded_migrations.hpp")
@@ -138,6 +190,7 @@ file(
 
 include_directories(
   ${CMAKE_CURRENT_BINARY_DIR} src src/include
+  "${AGENT_TRACE_RUST_DIR}/include"
   ${CMAKE_SOURCE_DIR}/third_party/mbedtls/include
   ${DUCKDB_EXTENSION_DUCK_SCHEMA_INCLUDE_PATH})
 
@@ -159,7 +212,9 @@ build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
 
 foreach(target ${EXTENSION_NAME} ${LOADABLE_EXTENSION_NAME})
-  target_link_libraries(${target} duck_schema_extension duckdb_mbedtls)
+  add_dependencies(${target} agent_trace_ffi_build)
+  target_link_libraries(${target} duck_schema_extension duckdb_mbedtls
+                        "${AGENT_TRACE_RUST_LIB}" ${AGENT_TRACE_RUST_SYS_LIBS})
 endforeach()
 
 install(
