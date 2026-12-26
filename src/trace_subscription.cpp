@@ -2,6 +2,8 @@
 
 #include "agent_trace_embedded_queries.hpp"
 #include "duckdb/common/exception.hpp"
+#include "duckdb/common/string_util.hpp"
+#include "duckdb/common/types/value.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/connection.hpp"
@@ -20,6 +22,21 @@ namespace duckdb {
 
 namespace {
 
+LogicalType SourceStructType() {
+	return LogicalType::STRUCT({
+	    {Identifier("root_dir"), LogicalType::VARCHAR},
+	    {Identifier("harness"), LogicalType::VARCHAR},
+	});
+}
+
+LogicalType LanceStructType() {
+	return LogicalType::STRUCT({
+	    {Identifier("uri"), LogicalType::VARCHAR},
+	    {Identifier("max_steps_per_segment"), LogicalType::INTEGER},
+	    {Identifier("compact_min_fragments"), LogicalType::INTEGER},
+	});
+}
+
 Value NullableVarchar(const string &val) {
 	return val.empty() ? Value(LogicalType::VARCHAR) : Value(val);
 }
@@ -28,71 +45,109 @@ Value NullableInt32(std::optional<int32_t> val) {
 	return val ? Value::INTEGER(*val) : Value(LogicalType::INTEGER);
 }
 
-Value NullableInt64(std::optional<int64_t> val) {
-	return val ? Value::BIGINT(*val) : Value(LogicalType::BIGINT);
+string ExtractOptString(const Value &val) {
+	return val.IsNull() ? "" : StringValue::Get(val);
 }
 
 std::optional<int32_t> ExtractOptInt32(const Value &val) {
 	return val.IsNull() ? std::nullopt : std::optional<int32_t>(IntegerValue::Get(val));
 }
 
-std::optional<int64_t> ExtractOptInt64(const Value &val) {
-	return val.IsNull() ? std::nullopt : std::optional<int64_t>(BigIntValue::Get(val));
+Value ToSourceStructValue(const TraceSourceConfig &src) {
+	return Value::STRUCT(SourceStructType(), {NullableVarchar(src.root_dir), NullableVarchar(src.harness)});
 }
 
-string ExtractOptString(const Value &val) {
-	return val.IsNull() ? "" : StringValue::Get(val);
+Value ToLanceStructValue(const LanceSinkConfig &lance) {
+	return Value::STRUCT(LanceStructType(),
+	                     {Value(lance.uri), Value::INTEGER(lance.max_steps_per_segment),
+	                      NullableInt32(lance.compact_min_fragments)});
+}
+
+TraceSourceConfig ParseSourceStruct(const Value &val) {
+	TraceSourceConfig src;
+	if (val.IsNull()) {
+		return src;
+	}
+	if (val.type().id() != LogicalTypeId::STRUCT) {
+		throw InvalidInputException("source must be a STRUCT(root_dir VARCHAR, harness VARCHAR)");
+	}
+	const auto &children = StructValue::GetChildren(val);
+	for (idx_t i = 0; i < children.size(); i++) {
+		const auto key = StringUtil::Lower(StructType::GetChildName(val.type(), i).GetIdentifierName());
+		const auto &child = children[i];
+		if (key == "root_dir") {
+			if (!child.IsNull() && child.type().id() != LogicalTypeId::VARCHAR) {
+				throw InvalidInputException("source.root_dir must be VARCHAR");
+			}
+			src.root_dir = ParseOptionalNonBlankString(child, "source.root_dir");
+		} else if (key == "harness") {
+			if (!child.IsNull() && child.type().id() != LogicalTypeId::VARCHAR) {
+				throw InvalidInputException("source.harness must be VARCHAR");
+			}
+			src.harness = ParseOptionalNonBlankString(child, "source.harness");
+		} else {
+			throw InvalidInputException("Unknown field '%s' in source struct (expected root_dir, harness)", key);
+		}
+	}
+	return src;
+}
+
+LanceSinkConfig ParseLanceStruct(const Value &val) {
+	if (val.IsNull() || val.type().id() != LogicalTypeId::STRUCT) {
+		throw InvalidInputException(
+		    "lance must be a non-null STRUCT(uri VARCHAR, max_steps_per_segment INTEGER, compact_min_fragments INTEGER)");
+	}
+	LanceSinkConfig lance;
+	const auto &children = StructValue::GetChildren(val);
+	for (idx_t i = 0; i < children.size(); i++) {
+		const auto key = StringUtil::Lower(StructType::GetChildName(val.type(), i).GetIdentifierName());
+		const auto &child = children[i];
+		if (key == "uri") {
+			if (child.IsNull() || child.type().id() != LogicalTypeId::VARCHAR) {
+				throw InvalidInputException("lance.uri must be a non-null VARCHAR");
+			}
+			lance.uri = ParseNonBlankString(child, "lance.uri");
+		} else if (key == "max_steps_per_segment") {
+			if (child.IsNull()) {
+				throw InvalidInputException("lance.max_steps_per_segment must not be NULL");
+			}
+			const auto parsed = IntegerValue::Get(child.DefaultCastAs(LogicalType::INTEGER));
+			if (parsed <= 0) {
+				throw InvalidInputException("lance.max_steps_per_segment must be > 0");
+			}
+			lance.max_steps_per_segment = parsed;
+		} else if (key == "compact_min_fragments") {
+			if (!child.IsNull()) {
+				const auto parsed = IntegerValue::Get(child.DefaultCastAs(LogicalType::INTEGER));
+				if (parsed < 2) {
+					throw InvalidInputException("lance.compact_min_fragments must be >= 2");
+				}
+				lance.compact_min_fragments = parsed;
+			}
+		} else {
+			throw InvalidInputException(
+			    "Unknown field '%s' in lance struct (expected uri, max_steps_per_segment, compact_min_fragments)", key);
+		}
+	}
+	if (lance.uri.empty()) {
+		throw InvalidInputException("lance struct requires a non-empty 'uri' field");
+	}
+	return lance;
 }
 
 void DefineSubscriptionColumns(vector<LogicalType> &types, vector<Identifier> &names) {
-	types = {LogicalType::VARCHAR,      LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR,
-	         LogicalType::VARCHAR,      LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR,
-	         LogicalType::VARCHAR,      LogicalType::BIGINT,  LogicalType::INTEGER, LogicalType::BIGINT,
-	         LogicalType::BOOLEAN,      LogicalType::INTEGER, LogicalType::INTEGER, LogicalType::BIGINT,
-	         LogicalType::INTEGER,      LogicalType::INTEGER, LogicalType::TIMESTAMP_TZ, LogicalType::BOOLEAN};
-	names = {"name",
-	         "root_dir",
-	         "harness",
-	         "lance_uri",
-	         "quack_uri",
-	         "user_id",
-	         "owner_email",
-	         "host_id",
-	         "cluster",
-	         "poll_interval_ms",
-	         "max_steps_per_segment",
-	         "max_bytes_per_segment",
-	         "opt_in_training",
-	         "compact_every_flushes",
-	         "compact_min_fragments",
-	         "compact_interval_sec",
-	         "compact_target_rows_per_fragment",
-	         "flushes_since_compact",
-	         "last_compact_at",
-	         "enabled"};
+	types = {LogicalType::VARCHAR, SourceStructType(),  LanceStructType(),
+	         LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::BOOLEAN};
+	names = {"name", "source", "lance", "user_id", "poll_interval_ms", "enabled"};
 }
 
 void WriteSubscriptionRow(DataChunk &output, idx_t row_idx, const TraceSubscriptionConfig &sub) {
 	output.SetValue(0, row_idx, Value(sub.name));
-	output.SetValue(1, row_idx, NullableVarchar(sub.root_dir));
-	output.SetValue(2, row_idx, NullableVarchar(sub.harness));
-	output.SetValue(3, row_idx, Value(sub.lance_uri));
-	output.SetValue(4, row_idx, NullableVarchar(sub.quack_uri));
-	output.SetValue(5, row_idx, NullableVarchar(sub.user_id));
-	output.SetValue(6, row_idx, NullableVarchar(sub.owner_email));
-	output.SetValue(7, row_idx, NullableVarchar(sub.host_id));
-	output.SetValue(8, row_idx, NullableVarchar(sub.cluster));
-	output.SetValue(9, row_idx, Value::BIGINT(sub.poll_interval_ms));
-	output.SetValue(10, row_idx, Value::INTEGER(sub.max_steps_per_segment));
-	output.SetValue(11, row_idx, NullableInt64(sub.max_bytes_per_segment));
-	output.SetValue(12, row_idx, Value::BOOLEAN(sub.opt_in_training));
-	output.SetValue(13, row_idx, NullableInt32(sub.compact_every_flushes));
-	output.SetValue(14, row_idx, NullableInt32(sub.compact_min_fragments));
-	output.SetValue(15, row_idx, NullableInt64(sub.compact_interval_sec));
-	output.SetValue(16, row_idx, NullableInt32(sub.compact_target_rows_per_fragment));
-	output.SetValue(17, row_idx, Value::INTEGER(sub.flushes_since_compact));
-	output.SetValue(18, row_idx, sub.last_compact_at);
-	output.SetValue(19, row_idx, Value::BOOLEAN(sub.enabled));
+	output.SetValue(1, row_idx, ToSourceStructValue(sub.source));
+	output.SetValue(2, row_idx, ToLanceStructValue(sub.lance));
+	output.SetValue(3, row_idx, NullableVarchar(sub.user_id));
+	output.SetValue(4, row_idx, Value::BIGINT(sub.poll_interval_ms));
+	output.SetValue(5, row_idx, Value::BOOLEAN(sub.enabled));
 }
 
 int64_t ExecuteDeleteCount(Connection &conn, std::string_view sql_template, const Identifier &catalog,
@@ -136,22 +191,12 @@ unique_ptr<FunctionData> BindSubscribe(ClientContext &context, TableFunctionBind
 			data->state_catalog = Identifier(ParseNonBlankString(val, "state_catalog"));
 		} else if (param_name == "name") {
 			data->config.name = ParseNonBlankString(val, "name");
-		} else if (param_name == "root_dir") {
-			data->config.root_dir = ParseOptionalNonBlankString(val, "root_dir");
-		} else if (param_name == "harness") {
-			data->config.harness = ParseOptionalNonBlankString(val, "harness");
-		} else if (param_name == "lance_uri") {
-			data->config.lance_uri = ParseNonBlankString(val, "lance_uri");
-		} else if (param_name == "quack_uri") {
-			data->config.quack_uri = ParseOptionalNonBlankString(val, "quack_uri");
+		} else if (param_name == "source") {
+			data->config.source = ParseSourceStruct(val);
+		} else if (param_name == "lance") {
+			data->config.lance = ParseLanceStruct(val);
 		} else if (param_name == "user_id") {
 			data->config.user_id = ParseOptionalNonBlankString(val, "user_id");
-		} else if (param_name == "owner_email") {
-			data->config.owner_email = ParseOptionalNonBlankString(val, "owner_email");
-		} else if (param_name == "host_id") {
-			data->config.host_id = ParseOptionalNonBlankString(val, "host_id");
-		} else if (param_name == "cluster") {
-			data->config.cluster = ParseOptionalNonBlankString(val, "cluster");
 		} else if (param_name == "poll_interval_ms") {
 			if (val.IsNull()) {
 				throw InvalidInputException("poll_interval_ms must not be NULL");
@@ -159,59 +204,6 @@ unique_ptr<FunctionData> BindSubscribe(ClientContext &context, TableFunctionBind
 			data->config.poll_interval_ms = BigIntValue::Get(val);
 			if (data->config.poll_interval_ms < 100) {
 				throw InvalidInputException("poll_interval_ms must be >= 100");
-			}
-		} else if (param_name == "max_steps_per_segment") {
-			if (val.IsNull()) {
-				throw InvalidInputException("max_steps_per_segment must not be NULL");
-			}
-			data->config.max_steps_per_segment = IntegerValue::Get(val);
-			if (data->config.max_steps_per_segment <= 0) {
-				throw InvalidInputException("max_steps_per_segment must be > 0");
-			}
-		} else if (param_name == "max_bytes_per_segment") {
-			if (!val.IsNull()) {
-				const auto parsed = BigIntValue::Get(val);
-				if (parsed <= 0) {
-					throw InvalidInputException("max_bytes_per_segment must be > 0");
-				}
-				data->config.max_bytes_per_segment = parsed;
-			}
-		} else if (param_name == "opt_in_training") {
-			if (val.IsNull()) {
-				throw InvalidInputException("opt_in_training must not be NULL");
-			}
-			data->config.opt_in_training = BooleanValue::Get(val);
-		} else if (param_name == "compact_every_flushes") {
-			if (!val.IsNull()) {
-				const auto parsed = IntegerValue::Get(val);
-				if (parsed <= 0) {
-					throw InvalidInputException("compact_every_flushes must be > 0");
-				}
-				data->config.compact_every_flushes = parsed;
-			}
-		} else if (param_name == "compact_min_fragments") {
-			if (!val.IsNull()) {
-				const auto parsed = IntegerValue::Get(val);
-				if (parsed < 2) {
-					throw InvalidInputException("compact_min_fragments must be >= 2");
-				}
-				data->config.compact_min_fragments = parsed;
-			}
-		} else if (param_name == "compact_interval_sec") {
-			if (!val.IsNull()) {
-				const auto parsed = BigIntValue::Get(val);
-				if (parsed <= 0) {
-					throw InvalidInputException("compact_interval_sec must be > 0");
-				}
-				data->config.compact_interval_sec = parsed;
-			}
-		} else if (param_name == "compact_target_rows_per_fragment") {
-			if (!val.IsNull()) {
-				const auto parsed = IntegerValue::Get(val);
-				if (parsed <= 0) {
-					throw InvalidInputException("compact_target_rows_per_fragment must be > 0");
-				}
-				data->config.compact_target_rows_per_fragment = parsed;
 			}
 		} else if (param_name == "enabled") {
 			if (val.IsNull()) {
@@ -224,8 +216,8 @@ unique_ptr<FunctionData> BindSubscribe(ClientContext &context, TableFunctionBind
 	if (data->config.name.empty()) {
 		throw InvalidInputException("agent_trace_subscribe requires a non-empty 'name' parameter");
 	}
-	if (data->config.lance_uri.empty()) {
-		throw InvalidInputException("agent_trace_subscribe requires a non-empty 'lance_uri' parameter");
+	if (data->config.lance.uri.empty()) {
+		throw InvalidInputException("agent_trace_subscribe requires a 'lance' struct with a non-empty 'uri'");
 	}
 	if (data->state_catalog.empty()) {
 		data->state_catalog = DatabaseManager::GetDefaultDatabase(context);
@@ -262,22 +254,10 @@ void SubscribeFunction(ClientContext &context, TableFunctionInput &input, DataCh
 		}
 		vector<Value> params {
 		    Value(cfg.name),
-		    NullableVarchar(cfg.root_dir),
-		    NullableVarchar(cfg.harness),
-		    Value(cfg.lance_uri),
-		    NullableVarchar(cfg.quack_uri),
+		    ToSourceStructValue(cfg.source),
+		    ToLanceStructValue(cfg.lance),
 		    NullableVarchar(cfg.user_id),
-		    NullableVarchar(cfg.owner_email),
-		    NullableVarchar(cfg.host_id),
-		    NullableVarchar(cfg.cluster),
 		    Value::BIGINT(cfg.poll_interval_ms),
-		    Value::INTEGER(cfg.max_steps_per_segment),
-		    NullableInt64(cfg.max_bytes_per_segment),
-		    Value::BOOLEAN(cfg.opt_in_training),
-		    NullableInt32(cfg.compact_every_flushes),
-		    NullableInt32(cfg.compact_min_fragments),
-		    NullableInt64(cfg.compact_interval_sec),
-		    NullableInt32(cfg.compact_target_rows_per_fragment),
 		    Value::BOOLEAN(cfg.enabled),
 		};
 		auto res = stmt->Execute(params);
@@ -443,25 +423,21 @@ vector<TraceSubscriptionConfig> LoadSubscriptions(ClientContext &context, const 
 		for (idx_t row = 0; row < chunk->size(); row++) {
 			TraceSubscriptionConfig sub;
 			sub.name = StringValue::Get(chunk->GetValue(0, row));
-			sub.root_dir = ExtractOptString(chunk->GetValue(1, row));
-			sub.harness = ExtractOptString(chunk->GetValue(2, row));
-			sub.lance_uri = StringValue::Get(chunk->GetValue(3, row));
-			sub.quack_uri = ExtractOptString(chunk->GetValue(4, row));
-			sub.user_id = ExtractOptString(chunk->GetValue(5, row));
-			sub.owner_email = ExtractOptString(chunk->GetValue(6, row));
-			sub.host_id = ExtractOptString(chunk->GetValue(7, row));
-			sub.cluster = ExtractOptString(chunk->GetValue(8, row));
-			sub.poll_interval_ms = BigIntValue::Get(chunk->GetValue(9, row));
-			sub.max_steps_per_segment = IntegerValue::Get(chunk->GetValue(10, row));
-			sub.max_bytes_per_segment = ExtractOptInt64(chunk->GetValue(11, row));
-			sub.opt_in_training = BooleanValue::Get(chunk->GetValue(12, row));
-			sub.compact_every_flushes = ExtractOptInt32(chunk->GetValue(13, row));
-			sub.compact_min_fragments = ExtractOptInt32(chunk->GetValue(14, row));
-			sub.compact_interval_sec = ExtractOptInt64(chunk->GetValue(15, row));
-			sub.compact_target_rows_per_fragment = ExtractOptInt32(chunk->GetValue(16, row));
-			sub.flushes_since_compact = IntegerValue::Get(chunk->GetValue(17, row));
-			sub.last_compact_at = chunk->GetValue(18, row);
-			sub.enabled = BooleanValue::Get(chunk->GetValue(19, row));
+
+			const auto source_val = chunk->GetValue(1, row);
+			const auto &source_children = StructValue::GetChildren(source_val);
+			sub.source.root_dir = ExtractOptString(source_children[0]);
+			sub.source.harness = ExtractOptString(source_children[1]);
+
+			const auto lance_val = chunk->GetValue(2, row);
+			const auto &lance_children = StructValue::GetChildren(lance_val);
+			sub.lance.uri = StringValue::Get(lance_children[0]);
+			sub.lance.max_steps_per_segment = IntegerValue::Get(lance_children[1]);
+			sub.lance.compact_min_fragments = ExtractOptInt32(lance_children[2]);
+
+			sub.user_id = ExtractOptString(chunk->GetValue(3, row));
+			sub.poll_interval_ms = BigIntValue::Get(chunk->GetValue(4, row));
+			sub.enabled = BooleanValue::Get(chunk->GetValue(5, row));
 			rows.push_back(std::move(sub));
 		}
 	}
@@ -473,22 +449,10 @@ void RegisterTraceSubscriptions(ExtensionLoader &loader) {
 	subscribe.GetSignature().WithTypedKwargs("options", [](TypedKwargs &options) {
 		options.Add("state_catalog", LogicalType::VARCHAR);
 		options.Add("name", LogicalType::VARCHAR);
-		options.Add("root_dir", LogicalType::VARCHAR);
-		options.Add("harness", LogicalType::VARCHAR);
-		options.Add("lance_uri", LogicalType::VARCHAR);
-		options.Add("quack_uri", LogicalType::VARCHAR);
+		options.Add("source", LogicalType::ANY);
+		options.Add("lance", LogicalType::ANY);
 		options.Add("user_id", LogicalType::VARCHAR);
-		options.Add("owner_email", LogicalType::VARCHAR);
-		options.Add("host_id", LogicalType::VARCHAR);
-		options.Add("cluster", LogicalType::VARCHAR);
 		options.Add("poll_interval_ms", LogicalType::BIGINT);
-		options.Add("max_steps_per_segment", LogicalType::INTEGER);
-		options.Add("max_bytes_per_segment", LogicalType::BIGINT);
-		options.Add("opt_in_training", LogicalType::BOOLEAN);
-		options.Add("compact_every_flushes", LogicalType::INTEGER);
-		options.Add("compact_min_fragments", LogicalType::INTEGER);
-		options.Add("compact_interval_sec", LogicalType::BIGINT);
-		options.Add("compact_target_rows_per_fragment", LogicalType::INTEGER);
 		options.Add("enabled", LogicalType::BOOLEAN);
 	});
 	loader.RegisterFunction(subscribe);

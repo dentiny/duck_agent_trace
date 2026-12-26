@@ -1,5 +1,5 @@
 # name: test/sql/trace_subscriptions.test
-# description: Test multi-subscription CRUD, auto-migration, validation, and per-subscription watermark isolation
+# description: Test multi-subscription CRUD with STRUCT configs, auto-migration, validation, and watermark isolation
 # group: [sql]
 
 require agent_trace
@@ -8,59 +8,52 @@ statement ok
 ATTACH ':memory:' AS sub_state;
 
 # First subscribe auto-migrates sync_state schema with zero prior ceremony
-query TTTTIIT
-SELECT name, harness, lance_uri, user_id, poll_interval_ms, max_steps_per_segment, enabled
+query TTTTIIIT
+SELECT name, source.harness, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments, enabled
 FROM agent_trace_subscribe(
     state_catalog := 'sub_state',
     name := 'local_all',
-    root_dir := 'test/data/traces',
-    lance_uri := '{TEST_DIR}/all.lance',
-    user_id := 'alice',
-    compact_every_flushes := 5,
-    compact_min_fragments := 4
+    source := {'root_dir': 'test/data/traces'},
+    lance := {'uri': '{TEST_DIR}/all.lance', 'compact_min_fragments': 4},
+    user_id := 'alice'
 );
 ----
-local_all	NULL	{TEST_DIR}/all.lance	alice	300000	100	true
+local_all	NULL	{TEST_DIR}/all.lance	alice	300000	100	4	true
 
 # Register a second concurrent subscription with a scalar harness filter and distinct destination
-query TTTTIIT
-SELECT name, harness, lance_uri, user_id, poll_interval_ms, max_steps_per_segment, enabled
+query TTTTIIIT
+SELECT name, source.harness, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments, enabled
 FROM agent_trace_subscribe(
     state_catalog := 'sub_state',
     name := 'team_codex',
-    root_dir := 'test/data/traces/.codex/sessions',
-    harness := 'codex',
-    lance_uri := 's3://team-bucket/codex.lance',
-    quack_uri := 'https://quack.example/api',
-    poll_interval_ms := 2000,
-    max_steps_per_segment := 50,
-    opt_in_training := true
+    source := {'root_dir': 'test/data/traces/.codex/sessions', 'harness': 'codex'},
+    lance := {'uri': 's3://team-bucket/codex.lance', 'max_steps_per_segment': 50},
+    poll_interval_ms := 2000
 );
 ----
-team_codex	codex	s3://team-bucket/codex.lance	NULL	2000	50	true
+team_codex	codex	s3://team-bucket/codex.lance	NULL	2000	50	NULL	true
 
 # Upsert existing subscription updates config in place without duplicating rows
 query TTII
-SELECT name, harness, poll_interval_ms, compact_min_fragments
+SELECT name, source.harness, poll_interval_ms, lance.compact_min_fragments
 FROM agent_trace_subscribe(
     state_catalog := 'sub_state',
     name := 'local_all',
-    root_dir := 'test/data/traces',
-    lance_uri := '{TEST_DIR}/all.lance',
-    poll_interval_ms := 1000,
-    compact_min_fragments := 8
+    source := {'root_dir': 'test/data/traces'},
+    lance := {'uri': '{TEST_DIR}/all.lance', 'compact_min_fragments': 8},
+    poll_interval_ms := 1000
 );
 ----
 local_all	NULL	1000	8
 
 # List all subscriptions ordered by name
 query TTTI
-SELECT name, harness, quack_uri, poll_interval_ms
+SELECT name, source.harness, lance.uri, poll_interval_ms
 FROM agent_trace_subscriptions(state_catalog := 'sub_state')
 ORDER BY name;
 ----
-local_all	NULL	NULL	1000
-team_codex	codex	https://quack.example/api	2000
+local_all	NULL	{TEST_DIR}/all.lance	1000
+team_codex	codex	s3://team-bucket/codex.lance	2000
 
 # Per-subscription watermark isolation: committing local_all does not advance team_codex
 query I
@@ -123,16 +116,26 @@ SELECT count(*) FROM sub_state.agent_trace_state.file_watermarks WHERE subscript
 
 # Validation errors
 statement error
-SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', lance_uri := '/tmp/a.lance');
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', lance := {'uri': '/tmp/a.lance'});
 ----
 Invalid Input Error
 
 statement error
-SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', lance_uri := '/tmp/a.lance', poll_interval_ms := 10);
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', lance := {'uri': '/tmp/a.lance'}, poll_interval_ms := 10);
 ----
 Invalid Input Error
 
 statement error
-SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', lance_uri := '/tmp/a.lance', compact_min_fragments := 1);
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', lance := {'uri': '/tmp/a.lance', 'compact_min_fragments': 1});
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', lance := {'unknown_key': 1, 'uri': '/tmp/a.lance'});
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', source := {'bad_key': 'x'}, lance := {'uri': '/tmp/a.lance'});
 ----
 Invalid Input Error

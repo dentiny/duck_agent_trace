@@ -1,45 +1,17 @@
 INSERT INTO {{catalog}}.agent_trace_state.subscriptions (
     name,
-    root_dir,
-    harness,
-    lance_uri,
-    quack_uri,
+    source,
+    lance,
     user_id,
-    owner_email,
-    host_id,
-    cluster,
     poll_interval_ms,
-    max_steps_per_segment,
-    max_bytes_per_segment,
-    opt_in_training,
-    compact_every_flushes,
-    compact_min_fragments,
-    compact_interval_sec,
-    compact_target_rows_per_fragment,
     enabled,
-    created_at,
     updated_at
 )
-VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-    $11, $12, $13, $14, $15, $16, $17, $18, now(), now()
-)
+VALUES ($1, $2, $3, $4, $5, $6, now())
 ON CONFLICT (name) DO UPDATE SET
-    root_dir = EXCLUDED.root_dir,
-    harness = EXCLUDED.harness,
-    lance_uri = EXCLUDED.lance_uri,
-    quack_uri = EXCLUDED.quack_uri,
+    source = EXCLUDED.source,
+    lance = EXCLUDED.lance,
     user_id = EXCLUDED.user_id,
-    owner_email = EXCLUDED.owner_email,
-    host_id = EXCLUDED.host_id,
-    cluster = EXCLUDED.cluster,
     poll_interval_ms = EXCLUDED.poll_interval_ms,
-    max_steps_per_segment = EXCLUDED.max_steps_per_segment,
-    max_bytes_per_segment = EXCLUDED.max_bytes_per_segment,
-    opt_in_training = EXCLUDED.opt_in_training,
-    compact_every_flushes = EXCLUDED.compact_every_flushes,
-    compact_min_fragments = EXCLUDED.compact_min_fragments,
-    compact_interval_sec = EXCLUDED.compact_interval_sec,
-    compact_target_rows_per_fragment = EXCLUDED.compact_target_rows_per_fragment,
     enabled = EXCLUDED.enabled,
     updated_at = now();
