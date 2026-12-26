@@ -4,6 +4,7 @@
 #include "duck_schema_extension.hpp"
 #include "duckdb/main/database.hpp"
 #include "schema_migration.hpp"
+#include "trace_delta_reader.hpp"
 #include "trace_discovery.hpp"
 
 namespace duckdb {
@@ -14,6 +15,7 @@ void LoadInternal(ExtensionLoader &loader) {
 	db.LoadStaticExtension<DuckSchemaExtension>();
 	RegisterSchemaMigration(loader);
 	RegisterTraceDiscovery(loader);
+	RegisterTraceDeltaReader(loader);
 	loader.SetDescription("Collect, normalize, and sync continuous coding-agent trajectories into Lance and DuckDB.");
 }
 

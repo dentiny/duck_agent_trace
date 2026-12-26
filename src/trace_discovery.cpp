@@ -26,17 +26,6 @@ struct DiscoverState : public GlobalTableFunctionState {
 	idx_t offset = 0;
 };
 
-string ParseNonBlankString(const Value &value, const char *name) {
-	if (value.IsNull()) {
-		throw InvalidInputException("%s must not be NULL", name);
-	}
-	auto result = StringValue::Get(value);
-	if (IsBlankString(result)) {
-		throw InvalidInputException("%s must not be empty", name);
-	}
-	return result;
-}
-
 string ResolveExistingDir(FileSystem &fs, const string &dir) {
 	const string resolved = fs.CanonicalizePath(fs.ExpandPath(dir));
 	if (!fs.DirectoryExists(resolved)) {
