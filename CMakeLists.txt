@@ -96,6 +96,46 @@ file(
   "${catalog_migration_entries}\n"
   "} // namespace duckdb\n")
 
+# Embed standalone SQL query templates from sql/*.sql.
+set(EMBEDDED_QUERIES_HEADER
+    "${CMAKE_CURRENT_BINARY_DIR}/agent_trace_embedded_queries.hpp")
+
+file(GLOB query_sql_files CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/sql/*.sql")
+list(SORT query_sql_files)
+set_property(
+  DIRECTORY
+  APPEND
+  PROPERTY CMAKE_CONFIGURE_DEPENDS ${query_sql_files})
+
+set(query_entries "")
+foreach(sql_file IN LISTS query_sql_files)
+  get_filename_component(filename "${sql_file}" NAME)
+  if(NOT filename MATCHES "^([a-z0-9_]+)\\.sql$")
+    message(FATAL_ERROR "Unexpected SQL query filename: ${filename}")
+  endif()
+  string(TOUPPER "${CMAKE_MATCH_1}" const_suffix)
+  file(READ "${sql_file}" query_sql)
+  if(query_sql MATCHES "\\)agent_trace_sql\"")
+    message(
+      FATAL_ERROR
+        "Query SQL contains C++ raw-string delimiter: sql/${filename}")
+  endif()
+  string(
+    APPEND
+    query_entries
+    "inline constexpr std::string_view AGENT_TRACE_SQL_${const_suffix} =\n"
+    "    R\"agent_trace_sql(${query_sql})agent_trace_sql\";\n\n")
+endforeach()
+
+file(
+  WRITE "${EMBEDDED_QUERIES_HEADER}"
+  "#pragma once\n\n"
+  "#include <string_view>\n\n"
+  "namespace duckdb {\n\n"
+  "${query_entries}"
+  "} // namespace duckdb\n")
+
 include_directories(
   ${CMAKE_CURRENT_BINARY_DIR} src src/include
   ${CMAKE_SOURCE_DIR}/third_party/mbedtls/include

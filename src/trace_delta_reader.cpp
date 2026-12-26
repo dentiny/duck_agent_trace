@@ -1,7 +1,9 @@
 #include "trace_delta_reader.hpp"
 
+#include "agent_trace_embedded_queries.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/file_system.hpp"
+#include "duckdb/common/string_util.hpp"
 #include "duckdb/common/unordered_map.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/main/client_context.hpp"
@@ -16,6 +18,7 @@
 #include "trace_harness_factory.hpp"
 #include "trace_utils.hpp"
 
+#include <string_view>
 #include <utility>
 
 namespace duckdb {
@@ -34,19 +37,37 @@ struct ReadDeltasState : public GlobalTableFunctionState {
 	idx_t offset = 0;
 };
 
-string QualifiedWatermarksTable(const Identifier &state_catalog) {
-	return KeywordHelper::WriteOptionallyQuoted(state_catalog.GetIdentifierName()) +
-	       ".agent_trace_state.file_watermarks";
+class ScopedTransaction {
+public:
+	explicit ScopedTransaction(Connection &conn_p) : conn(conn_p) {
+		conn.BeginTransaction();
+	}
+	~ScopedTransaction() {
+		if (!committed && conn.HasActiveTransaction()) {
+			conn.Rollback();
+		}
+	}
+	ScopedTransaction(const ScopedTransaction &) = delete;
+	ScopedTransaction &operator=(const ScopedTransaction &) = delete;
+
+	void Commit() {
+		conn.Commit();
+		committed = true;
+	}
+
+private:
+	Connection &conn;
+	bool committed = false;
+};
+
+string RenderCatalogSql(std::string_view sql_template, const Identifier &catalog) {
+	return StringUtil::Replace(string(sql_template), "{{catalog}}",
+	                           KeywordHelper::WriteOptionallyQuoted(catalog.GetIdentifierName()));
 }
 
 unordered_map<string, FileWatermarkState> LoadFileWatermarks(ClientContext &context, const Identifier &state_catalog) {
 	auto conn = Connection::CreateInternal(context);
-	const string sql = "SELECT file_key, harness, session_id, generation, acked_offset, "
-	                   "COALESCE(cursor_token, ''), COALESCE(prefix_4k_sha256, ''), last_mtime_ns, last_size "
-	                   "FROM " +
-	                   QualifiedWatermarksTable(state_catalog);
-
-	auto result = conn.Query(sql);
+	auto result = conn.Query(RenderCatalogSql(AGENT_TRACE_SQL_LOAD_FILE_WATERMARKS, state_catalog));
 	if (result->HasError()) {
 		result->ThrowError();
 	}
@@ -139,54 +160,33 @@ void CommitFileWatermarks(ClientContext &context, const Identifier &state_catalo
 	}
 
 	auto conn = Connection::CreateInternal(context);
-	conn.BeginTransaction();
-	try {
-		const string upsert_sql = "INSERT INTO " + QualifiedWatermarksTable(state_catalog) +
-		                          " (file_key, harness, session_id, generation, acked_offset, cursor_token, "
-		                          "prefix_4k_sha256, last_mtime_ns, last_size, updated_at) "
-		                          "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now()) "
-		                          "ON CONFLICT (file_key) DO UPDATE SET "
-		                          "harness = EXCLUDED.harness, "
-		                          "session_id = EXCLUDED.session_id, "
-		                          "generation = EXCLUDED.generation, "
-		                          "acked_offset = EXCLUDED.acked_offset, "
-		                          "cursor_token = EXCLUDED.cursor_token, "
-		                          "prefix_4k_sha256 = EXCLUDED.prefix_4k_sha256, "
-		                          "last_mtime_ns = EXCLUDED.last_mtime_ns, "
-		                          "last_size = EXCLUDED.last_size, "
-		                          "updated_at = now()";
+	ScopedTransaction tx(conn);
 
-		auto stmt = conn.Prepare(upsert_sql);
-		if (stmt->HasError()) {
-			stmt->GetErrorObject().Throw();
-		}
-
-		for (const auto &wm : watermarks) {
-			vector<Value> params;
-			params.reserve(9);
-			params.push_back(Value(wm.file_key));
-			params.push_back(Value(wm.harness));
-			params.push_back(Value(wm.session_id));
-			params.push_back(Value::BIGINT(wm.generation));
-			params.push_back(Value::BIGINT(wm.acked_offset));
-			params.push_back(wm.cursor_token.empty() ? Value(LogicalType::VARCHAR) : Value(wm.cursor_token));
-			params.push_back(wm.prefix_4k_sha256.empty() ? Value(LogicalType::VARCHAR) : Value(wm.prefix_4k_sha256));
-			params.push_back(Value::BIGINT(wm.last_mtime_ns));
-			params.push_back(Value::BIGINT(wm.last_size));
-
-			auto exec_res = stmt->Execute(params);
-			if (exec_res->HasError()) {
-				exec_res->ThrowError();
-			}
-		}
-
-		conn.Commit();
-	} catch (...) {
-		if (conn.HasActiveTransaction()) {
-			conn.Rollback();
-		}
-		throw;
+	auto stmt = conn.Prepare(RenderCatalogSql(AGENT_TRACE_SQL_UPSERT_FILE_WATERMARK, state_catalog));
+	if (stmt->HasError()) {
+		stmt->GetErrorObject().Throw();
 	}
+
+	for (const auto &wm : watermarks) {
+		vector<Value> params;
+		params.reserve(9);
+		params.push_back(Value(wm.file_key));
+		params.push_back(Value(wm.harness));
+		params.push_back(Value(wm.session_id));
+		params.push_back(Value::BIGINT(wm.generation));
+		params.push_back(Value::BIGINT(wm.acked_offset));
+		params.push_back(wm.cursor_token.empty() ? Value(LogicalType::VARCHAR) : Value(wm.cursor_token));
+		params.push_back(wm.prefix_4k_sha256.empty() ? Value(LogicalType::VARCHAR) : Value(wm.prefix_4k_sha256));
+		params.push_back(Value::BIGINT(wm.last_mtime_ns));
+		params.push_back(Value::BIGINT(wm.last_size));
+
+		auto exec_res = stmt->Execute(params);
+		if (exec_res->HasError()) {
+			exec_res->ThrowError();
+		}
+	}
+
+	tx.Commit();
 }
 
 TraceDeltaBatch ReadTraceDeltas(ClientContext &context, const Identifier &state_catalog, const string &root_dir,
