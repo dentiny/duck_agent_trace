@@ -1,6 +1,8 @@
 #include "trace_worker.hpp"
 
+#include "duckdb/common/condition_variable.hpp"
 #include "duckdb/common/exception.hpp"
+#include "duckdb/common/mutex.hpp"
 #include "duckdb/common/types/timestamp.hpp"
 #include "duckdb/common/types/value.hpp"
 #include "duckdb/function/table_function.hpp"
@@ -18,10 +20,8 @@
 
 #include <algorithm>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <map>
-#include <mutex>
 #include <optional>
 #include <thread>
 #include <unordered_map>
@@ -95,16 +95,19 @@ public:
 		Stop();
 	}
 
-	StartSummary Start(DatabaseInstance &db, const Identifier &catalog, const string &sub_filter, bool initial_sync) {
+	StartSummary Start(DatabaseInstance &db, const Identifier &catalog, const string &sub_filter,
+	                   bool initial_sync) DUCKDB_EXCLUDES(mu) {
 		std::thread old_thread;
 		StartSummary summary;
 
 		{
-			std::unique_lock<std::mutex> lock(mu);
+			annotated_unique_lock<annotated_mutex> lock(mu);
 			if (running && state_catalog == catalog && subscription_filter == sub_filter) {
 				summary = {true, state_catalog.GetIdentifierName(), subscription_filter, started_at};
-				if (initial_sync && !initial_cycle_done) {
-					cv.wait(lock, [&]() { return !running || stop_requested || initial_cycle_done; });
+				if (initial_sync) {
+					while (running && !stop_requested && !initial_cycle_done) {
+						cv.wait(lock);
+					}
 					summary.running = running;
 				}
 				return summary;
@@ -119,7 +122,7 @@ public:
 		JoinOrDetach(old_thread);
 
 		{
-			std::unique_lock<std::mutex> lock(mu);
+			annotated_unique_lock<annotated_mutex> lock(mu);
 			state_catalog = catalog;
 			subscription_filter = sub_filter;
 			running = true;
@@ -138,20 +141,20 @@ public:
 			});
 
 			if (initial_sync) {
-				cv.wait(lock, [&]() {
-					return generation != run_id || !running || stop_requested || initial_cycle_done;
-				});
+				while (generation == run_id && running && !stop_requested && !initial_cycle_done) {
+					cv.wait(lock);
+				}
 			}
 			summary = {running, state_catalog.GetIdentifierName(), subscription_filter, started_at};
 		}
 		return summary;
 	}
 
-	StopSummary Stop() {
+	StopSummary Stop() DUCKDB_EXCLUDES(mu) {
 		std::thread to_join;
 		bool was_running = false;
 		{
-			std::lock_guard<std::mutex> lock(mu);
+			annotated_lock_guard<annotated_mutex> lock(mu);
 			was_running = running;
 			stop_requested = true;
 			cv.notify_all();
@@ -162,7 +165,7 @@ public:
 
 		JoinOrDetach(to_join);
 
-		std::lock_guard<std::mutex> lock(mu);
+		annotated_lock_guard<annotated_mutex> lock(mu);
 		running = false;
 		StopSummary summary;
 		summary.was_running = was_running;
@@ -176,8 +179,8 @@ public:
 		return summary;
 	}
 
-	vector<StatusRow> Snapshot() {
-		std::lock_guard<std::mutex> lock(mu);
+	vector<StatusRow> Snapshot() DUCKDB_EXCLUDES(mu) {
+		annotated_lock_guard<annotated_mutex> lock(mu);
 		vector<StatusRow> rows;
 		if (sub_stats.empty()) {
 			StatusRow row;
@@ -208,13 +211,14 @@ private:
 		}
 	}
 
-	void RunLoop(weak_ptr<DatabaseInstance> db_weak, Identifier catalog, string sub_filter, uint64_t run_id) {
+	void RunLoop(weak_ptr<DatabaseInstance> db_weak, Identifier catalog, string sub_filter,
+	             uint64_t run_id) DUCKDB_EXCLUDES(mu) {
 		using Clock = std::chrono::steady_clock;
 		std::unordered_map<string, Clock::time_point> next_due;
 
 		while (true) {
 			{
-				std::lock_guard<std::mutex> lock(mu);
+				annotated_lock_guard<annotated_mutex> lock(mu);
 				if (stop_requested || generation != run_id) {
 					break;
 				}
@@ -246,7 +250,7 @@ private:
 				bool synced_any = false;
 				for (const auto &sub : subs) {
 					{
-						std::lock_guard<std::mutex> lock(mu);
+						annotated_lock_guard<annotated_mutex> lock(mu);
 						if (stop_requested || generation != run_id) {
 							break;
 						}
@@ -263,7 +267,7 @@ private:
 					try {
 						const auto outcome = SyncSubscriptionOnce(*conn.context, catalog, sub);
 						const auto synced_at = CurrentTimestampTz();
-						std::lock_guard<std::mutex> lock(mu);
+						annotated_lock_guard<annotated_mutex> lock(mu);
 						auto &st = sub_stats[sub.name];
 						st.cycles_completed++;
 						st.total_lines_read += outcome.lines_read;
@@ -276,7 +280,7 @@ private:
 						st.last_error.clear();
 					} catch (const std::exception &ex) {
 						const auto failed_at = CurrentTimestampTz();
-						std::lock_guard<std::mutex> lock(mu);
+						annotated_lock_guard<annotated_mutex> lock(mu);
 						auto &st = sub_stats[sub.name];
 						st.cycles_completed++;
 						st.error_count++;
@@ -290,7 +294,7 @@ private:
 				}
 
 				{
-					std::lock_guard<std::mutex> lock(mu);
+					annotated_lock_guard<annotated_mutex> lock(mu);
 					initial_cycle_done = true;
 					if (synced_any) {
 						cycles_completed++;
@@ -300,7 +304,7 @@ private:
 				cv.notify_all();
 			} catch (const std::exception &ex) {
 				{
-					std::lock_guard<std::mutex> lock(mu);
+					annotated_lock_guard<annotated_mutex> lock(mu);
 					initial_cycle_done = true;
 					cycles_completed++;
 					worker_errors++;
@@ -312,15 +316,19 @@ private:
 			// Release shared_ptr<DatabaseInstance> before sleeping so DB shutdown is never blocked.
 			db.reset();
 
-			std::unique_lock<std::mutex> lock(mu);
+			annotated_unique_lock<annotated_mutex> lock(mu);
 			if (stop_requested || generation != run_id) {
 				break;
 			}
-			cv.wait_until(lock, wake_at, [&]() { return stop_requested || generation != run_id; });
+			while (!stop_requested && generation == run_id) {
+				if (cv.wait_until(lock, wake_at) == std::cv_status::timeout) {
+					break;
+				}
+			}
 		}
 
 		{
-			std::lock_guard<std::mutex> lock(mu);
+			annotated_lock_guard<annotated_mutex> lock(mu);
 			if (generation == run_id) {
 				running = false;
 			}
@@ -328,20 +336,20 @@ private:
 		cv.notify_all();
 	}
 
-	std::mutex mu;
-	std::condition_variable cv;
-	std::thread worker_thread;
-	bool running = false;
-	bool stop_requested = false;
-	bool initial_cycle_done = false;
-	uint64_t generation = 0;
-	Identifier state_catalog;
-	string subscription_filter;
-	Value started_at = Value(LogicalType::TIMESTAMP_TZ);
-	uint64_t cycles_completed = 0;
-	uint64_t worker_errors = 0;
-	string last_worker_error;
-	std::map<string, SubscriptionWorkerStats> sub_stats;
+	annotated_mutex mu;
+	condition_variable cv;
+	std::thread worker_thread DUCKDB_GUARDED_BY(mu);
+	bool running DUCKDB_GUARDED_BY(mu) = false;
+	bool stop_requested DUCKDB_GUARDED_BY(mu) = false;
+	bool initial_cycle_done DUCKDB_GUARDED_BY(mu) = false;
+	uint64_t generation DUCKDB_GUARDED_BY(mu) = 0;
+	Identifier state_catalog DUCKDB_GUARDED_BY(mu);
+	string subscription_filter DUCKDB_GUARDED_BY(mu);
+	Value started_at DUCKDB_GUARDED_BY(mu) = Value(LogicalType::TIMESTAMP_TZ);
+	uint64_t cycles_completed DUCKDB_GUARDED_BY(mu) = 0;
+	uint64_t worker_errors DUCKDB_GUARDED_BY(mu) = 0;
+	string last_worker_error DUCKDB_GUARDED_BY(mu);
+	std::map<string, SubscriptionWorkerStats> sub_stats DUCKDB_GUARDED_BY(mu);
 };
 
 shared_ptr<TraceWorkerManager> GetWorkerManager(ClientContext &context) {

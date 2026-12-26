@@ -3,6 +3,7 @@
 # group: [sql]
 
 require agent_trace
+require lance
 
 statement ok
 ATTACH ':memory:' AS lance_state;
@@ -87,6 +88,20 @@ SELECT exists, row_count, fragment_count
 FROM agent_trace_dataset_stats(state_catalog := 'lance_state', subscription := 'manual_sub');
 ----
 true	2	1
+
+# Read back the compacted Lance dataset via the DuckDB lance extension and verify schema & payloads
+query TTTTIIIITTIITT
+SELECT trajectory_id, user_id, harness, session_id, segment_idx, step_start, step_end, step_count,
+       model_name, workspace_uri, total_input_tokens, total_output_tokens, schema_version,
+       CASE
+           WHEN segment_idx = 0 THEN atif_trajectory_json LIKE '%hello%' AND atif_trajectory_json LIKE '%world%'
+           ELSE atif_trajectory_json LIKE '%follow-up%'
+       END
+FROM '{TEST_DIR}/manual.lance'
+ORDER BY segment_idx;
+----
+claude-code:sess-sync-1:0	alice	claude-code	sess-sync-1	0	0	1	2	claude-sonnet-4	/repo	10	5	ATIF-v1.8	true
+claude-code:sess-sync-1:1	alice	claude-code	sess-sync-1	1	2	2	1	NULL	NULL	NULL	NULL	ATIF-v1.8	true
 
 # Second subscription with auto-compaction (compact_min_fragments := 2)
 statement ok

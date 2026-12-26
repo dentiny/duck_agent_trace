@@ -3,6 +3,7 @@
 # group: [sql]
 
 require agent_trace
+require lance
 
 statement ok
 ATTACH ':memory:' AS worker_state;
@@ -46,12 +47,21 @@ FROM agent_trace_status();
 ----
 true	worker_state	bg_sub	1	2	2	1	0	true	true	NULL
 
-# Verify Lance dataset was written by the background thread
+# Verify Lance dataset was written by the background thread and is readable via the lance extension
 query TII
 SELECT exists, row_count, fragment_count
 FROM agent_trace_dataset_stats(state_catalog := 'worker_state', subscription := 'bg_sub');
 ----
 true	1	1
+
+query TTTIIIITTIITT
+SELECT trajectory_id, harness, session_id, segment_idx, step_start, step_end, step_count,
+       model_name, workspace_uri, total_input_tokens, total_output_tokens, schema_version,
+       atif_trajectory_json LIKE '%hello%' AND atif_trajectory_json LIKE '%world%'
+FROM '{TEST_DIR}/bg.lance'
+ORDER BY segment_idx;
+----
+claude-code:bg-sess-1:0	claude-code	bg-sess-1	0	0	1	2	claude-sonnet-4	/repo	10	5	ATIF-v1.8	true
 
 # Starting again with the same catalog is idempotent
 query TT
@@ -101,6 +111,15 @@ SELECT exists, row_count, fragment_count
 FROM agent_trace_dataset_stats(state_catalog := 'worker_state', subscription := 'bg_sub');
 ----
 true	2	2
+
+query TIIIIT
+SELECT trajectory_id, segment_idx, step_start, step_end, step_count,
+       atif_trajectory_json LIKE '%second turn%'
+FROM '{TEST_DIR}/bg.lance'
+ORDER BY segment_idx;
+----
+claude-code:bg-sess-1:0	0	0	1	2	false
+claude-code:bg-sess-1:1	1	2	2	1	true
 
 query TTIII
 SELECT was_running, state_catalog, cycles_completed, total_segments_written, total_errors
