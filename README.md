@@ -131,6 +131,5 @@ cargo test
 Formatting:
 
 ```sh
-make format
-make format-check
+make format-all
 ```
