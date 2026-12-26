@@ -49,7 +49,6 @@ pub struct SyncLanceParams<'a> {
     pub compact_min_fragments: Option<usize>,
     pub watermarks: Vec<FileWatermarkState>,
     pub cursors: Vec<SessionCursor>,
-    pub read_options: ReadOptions,
 }
 
 #[derive(Debug, Default)]
@@ -176,17 +175,7 @@ fn pack_sync_result(
     let mut arena = StringArena::default();
     let wms_box: Box<[AgentTraceWatermark]> = updated_watermarks
         .into_iter()
-        .map(|wm| AgentTraceWatermark {
-            file_key: arena.push(wm.file_key),
-            harness: arena.push(wm.harness),
-            session_id: arena.push(wm.session_id),
-            generation: wm.generation,
-            acked_offset: wm.acked_offset,
-            cursor_token: arena.push_opt(wm.cursor_token),
-            prefix_4k_sha256: arena.push_opt(wm.prefix_4k_sha256),
-            last_mtime_ns: wm.last_mtime_ns,
-            last_size: wm.last_size,
-        })
+        .map(|wm| AgentTraceWatermark::from_state(&mut arena, wm))
         .collect();
     let cursors_box: Box<[AgentTraceSessionCursor]> = segmented
         .updated_cursors
@@ -254,7 +243,7 @@ pub fn handle_sync_lance(
         .into_iter()
         .map(|wm| (wm.file_key.clone(), wm))
         .collect();
-    let batch = read_deltas_with_options(&streams, &wm_map, &params.read_options)
+    let batch = read_deltas_with_options(&streams, &wm_map, &ReadOptions::default())
         .map_err(|e| e.to_string())?;
 
     let seg_cfg = SegmentConfig {

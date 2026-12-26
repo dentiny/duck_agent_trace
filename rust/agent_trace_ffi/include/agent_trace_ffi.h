@@ -150,8 +150,6 @@ typedef struct AgentTraceSyncLanceRequest {
 	size_t watermarks_len;
 	const AgentTraceSessionCursor *cursors;
 	size_t cursors_len;
-	AgentTraceOptU64 max_bytes_per_stream;
-	AgentTraceOptU64 max_total_bytes;
 } AgentTraceSyncLanceRequest;
 
 typedef struct AgentTraceSyncLanceResult {

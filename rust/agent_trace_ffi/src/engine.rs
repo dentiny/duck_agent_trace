@@ -97,17 +97,7 @@ pub fn handle_read_deltas(
     let updated: Box<[AgentTraceWatermark]> = batch
         .updated_watermarks
         .into_iter()
-        .map(|wm| AgentTraceWatermark {
-            file_key: arena.push(wm.file_key),
-            harness: arena.push(wm.harness),
-            session_id: arena.push(wm.session_id),
-            generation: wm.generation,
-            acked_offset: wm.acked_offset,
-            cursor_token: arena.push_opt(wm.cursor_token),
-            prefix_4k_sha256: arena.push_opt(wm.prefix_4k_sha256),
-            last_mtime_ns: wm.last_mtime_ns,
-            last_size: wm.last_size,
-        })
+        .map(|wm| AgentTraceWatermark::from_state(&mut arena, wm))
         .collect();
 
     let (lines_ptr, lines_len) = (lines.as_ptr(), lines.len());

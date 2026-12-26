@@ -29,6 +29,25 @@ bool TryGetSecretBool(const KeyValueSecret &secret, const char *key, bool &out) 
 	return true;
 }
 
+SecretMatch LookupSecretByTypes(ClientContext &context, const string &uri, const vector<const char *> &types) {
+	auto &manager = SecretManager::Get(context);
+	auto tx = CatalogTransaction::GetSystemCatalogTransaction(context);
+	for (const char *type : types) {
+		auto match = manager.LookupSecret(tx, uri, type);
+		if (match.HasMatch()) {
+			return match;
+		}
+	}
+	return SecretMatch();
+}
+
+const KeyValueSecret *AsKeyValueSecret(const SecretMatch &match) {
+	if (!match.HasMatch() || !match.secret_entry || !match.secret_entry->secret) {
+		return nullptr;
+	}
+	return dynamic_cast<const KeyValueSecret *>(match.secret_entry->secret.get());
+}
+
 void AppendS3Options(const KeyValueSecret &secret, vector<LanceStorageOption> &opts) {
 	string val;
 	if (TryGetSecretString(secret, "key_id", val)) {
@@ -43,7 +62,6 @@ void AppendS3Options(const KeyValueSecret &secret, vector<LanceStorageOption> &o
 	if (TryGetSecretString(secret, "region", val)) {
 		opts.push_back(LanceStorageOption {"aws_region", val});
 	}
-
 	bool use_ssl = true;
 	if (TryGetSecretBool(secret, "use_ssl", use_ssl) && !use_ssl) {
 		opts.push_back(LanceStorageOption {"allow_http", "true"});
@@ -88,81 +106,34 @@ void AppendAzureOptions(const KeyValueSecret &secret, vector<LanceStorageOption>
 	}
 }
 
-SecretMatch LookupFirstMatch(SecretManager &manager, CatalogTransaction &tx, const string &uri,
-                             const vector<const char *> &types) {
-	for (const char *type : types) {
-		auto match = manager.LookupSecret(tx, uri, type);
-		if (match.HasMatch()) {
-			return match;
-		}
-	}
-	return SecretMatch();
-}
-
 } // namespace
 
 vector<LanceStorageOption> ResolveLanceStorageOptions(ClientContext &context, const string &uri) {
 	vector<LanceStorageOption> opts;
 	const auto lowered = StringUtil::Lower(uri);
 
-	enum class CloudProvider { LOCAL, S3, R2, GCS, AZURE };
-	CloudProvider provider = CloudProvider::LOCAL;
 	if (StringUtil::StartsWith(lowered, "s3://") || StringUtil::StartsWith(lowered, "s3a://") ||
 	    StringUtil::StartsWith(lowered, "s3n://")) {
-		provider = CloudProvider::S3;
+		const auto match = LookupSecretByTypes(context, uri, {"s3", "r2"});
+		if (const auto *kv = AsKeyValueSecret(match)) {
+			AppendS3Options(*kv, opts);
+		}
 	} else if (StringUtil::StartsWith(lowered, "r2://")) {
-		provider = CloudProvider::R2;
+		const auto match = LookupSecretByTypes(context, uri, {"r2", "s3"});
+		if (const auto *kv = AsKeyValueSecret(match)) {
+			AppendS3Options(*kv, opts);
+		}
 	} else if (StringUtil::StartsWith(lowered, "gs://") || StringUtil::StartsWith(lowered, "gcs://")) {
-		provider = CloudProvider::GCS;
+		const auto match = LookupSecretByTypes(context, uri, {"gcs"});
+		if (const auto *kv = AsKeyValueSecret(match)) {
+			AppendGcsOptions(*kv, opts);
+		}
 	} else if (StringUtil::StartsWith(lowered, "az://") || StringUtil::StartsWith(lowered, "abfs://") ||
 	           StringUtil::StartsWith(lowered, "abfss://")) {
-		provider = CloudProvider::AZURE;
-	} else {
-		return opts;
-	}
-
-	auto &manager = SecretManager::Get(context);
-	auto tx = CatalogTransaction::GetSystemCatalogTransaction(context);
-
-	SecretMatch match;
-	switch (provider) {
-	case CloudProvider::S3:
-		match = LookupFirstMatch(manager, tx, uri, {"s3", "r2"});
-		break;
-	case CloudProvider::R2:
-		match = LookupFirstMatch(manager, tx, uri, {"r2", "s3"});
-		break;
-	case CloudProvider::GCS:
-		match = LookupFirstMatch(manager, tx, uri, {"gcs"});
-		break;
-	case CloudProvider::AZURE:
-		match = LookupFirstMatch(manager, tx, uri, {"azure"});
-		break;
-	case CloudProvider::LOCAL:
-		return opts;
-	}
-
-	if (!match.HasMatch() || !match.secret_entry || !match.secret_entry->secret) {
-		return opts;
-	}
-	const auto *kv = dynamic_cast<const KeyValueSecret *>(match.secret_entry->secret.get());
-	if (!kv) {
-		return opts;
-	}
-
-	switch (provider) {
-	case CloudProvider::S3:
-	case CloudProvider::R2:
-		AppendS3Options(*kv, opts);
-		break;
-	case CloudProvider::GCS:
-		AppendGcsOptions(*kv, opts);
-		break;
-	case CloudProvider::AZURE:
-		AppendAzureOptions(*kv, opts);
-		break;
-	case CloudProvider::LOCAL:
-		break;
+		const auto match = LookupSecretByTypes(context, uri, {"azure"});
+		if (const auto *kv = AsKeyValueSecret(match)) {
+			AppendAzureOptions(*kv, opts);
+		}
 	}
 	return opts;
 }

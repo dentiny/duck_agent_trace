@@ -27,9 +27,7 @@ struct TraceSyncOutcome {
 // Executes one incremental tail -> normalize -> segment -> Lance append (+ optional auto-compact)
 // cycle for `sub` and atomically commits updated file watermarks and session cursors.
 TraceSyncOutcome SyncSubscriptionOnce(ClientContext &context, const Identifier &state_catalog,
-                                      const TraceSubscriptionConfig &sub,
-                                      std::optional<uint64_t> max_bytes_per_stream = std::nullopt,
-                                      std::optional<uint64_t> max_total_bytes = std::nullopt);
+                                      const TraceSubscriptionConfig &sub);
 
 // Registers `agent_trace_sync_once`, `agent_trace_dataset_stats`, and `agent_trace_compact`.
 void RegisterTraceSync(ExtensionLoader &loader);

@@ -1,6 +1,5 @@
 #include "trace_sync.hpp"
 
-#include "agent_trace_embedded_queries.hpp"
 #include "agent_trace_ffi.h"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/file_system.hpp"
@@ -11,12 +10,11 @@
 #include "duckdb/main/connection.hpp"
 #include "duckdb/main/database_manager.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
-#include "duckdb/main/prepared_statement.hpp"
-#include "duckdb/main/query_result.hpp"
 #include "duckdb/transaction/transaction_context.hpp"
 #include "rust_ffi.hpp"
 #include "scoped_transaction.hpp"
 #include "secret_resolver.hpp"
+#include "trace_state_store.hpp"
 #include "trace_utils.hpp"
 
 #include <utility>
@@ -24,25 +22,6 @@
 namespace duckdb {
 
 namespace {
-
-struct StoredWatermark {
-	string file_key;
-	string harness;
-	string session_id;
-	int64_t generation = 1;
-	int64_t acked_offset = 0;
-	string cursor_token;
-	string prefix_4k_sha256;
-	int64_t last_mtime_ns = 0;
-	int64_t last_size = 0;
-};
-
-struct StoredCursor {
-	string harness;
-	string session_id;
-	int64_t flushed_step_idx = -1;
-	uint32_t next_segment_idx = 0;
-};
 
 string ExpandLocalPathIfNeeded(ClientContext &context, const string &uri) {
 	if (uri.empty() || StringUtil::Contains(uri, "://")) {
@@ -60,125 +39,57 @@ vector<AgentTraceKV> ToFfiKVs(const vector<LanceStorageOption> &opts) {
 	return kvs;
 }
 
-vector<StoredWatermark> LoadWatermarks(Connection &conn, const Identifier &state_catalog, const string &subscription) {
-	auto stmt = conn.Prepare(RenderCatalogSql(AGENT_TRACE_SQL_LOAD_FILE_WATERMARKS, state_catalog));
-	if (stmt->HasError()) {
-		stmt->GetErrorObject().Throw();
-	}
-	vector<Value> params {Value(subscription)};
-	auto res = stmt->Execute(params);
-	if (res->HasError()) {
-		res->ThrowError();
-	}
-	vector<StoredWatermark> rows;
-	while (auto chunk = res->Fetch()) {
-		for (idx_t row = 0; row < chunk->size(); row++) {
-			StoredWatermark wm;
-			wm.file_key = StringValue::Get(chunk->GetValue(0, row));
-			wm.harness = StringValue::Get(chunk->GetValue(1, row));
-			wm.session_id = StringValue::Get(chunk->GetValue(2, row));
-			wm.generation = BigIntValue::Get(chunk->GetValue(3, row));
-			wm.acked_offset = BigIntValue::Get(chunk->GetValue(4, row));
-			wm.cursor_token = StringValue::Get(chunk->GetValue(5, row));
-			wm.prefix_4k_sha256 = StringValue::Get(chunk->GetValue(6, row));
-			wm.last_mtime_ns = BigIntValue::Get(chunk->GetValue(7, row));
-			wm.last_size = BigIntValue::Get(chunk->GetValue(8, row));
-			rows.push_back(std::move(wm));
-		}
-	}
-	return rows;
+struct LanceTargetBindData : public TableFunctionData {
+	Identifier state_catalog;
+	string lance_uri;
+	string subscription;
+	std::optional<uint64_t> target_rows_per_fragment;
+};
+
+struct OneShotState : public GlobalTableFunctionState {
+	bool done = false;
+};
+
+unique_ptr<GlobalTableFunctionState> InitOneShot(ClientContext &, TableFunctionInitInput &) {
+	return make_uniq<OneShotState>();
 }
 
-vector<StoredCursor> LoadCursors(Connection &conn, const Identifier &state_catalog, const string &subscription) {
-	auto stmt = conn.Prepare(RenderCatalogSql(AGENT_TRACE_SQL_LOAD_SESSION_CURSORS, state_catalog));
-	if (stmt->HasError()) {
-		stmt->GetErrorObject().Throw();
-	}
-	vector<Value> params {Value(subscription)};
-	auto res = stmt->Execute(params);
-	if (res->HasError()) {
-		res->ThrowError();
-	}
-	vector<StoredCursor> rows;
-	while (auto chunk = res->Fetch()) {
-		for (idx_t row = 0; row < chunk->size(); row++) {
-			StoredCursor cur;
-			cur.harness = StringValue::Get(chunk->GetValue(0, row));
-			cur.session_id = StringValue::Get(chunk->GetValue(1, row));
-			cur.flushed_step_idx = BigIntValue::Get(chunk->GetValue(2, row));
-			cur.next_segment_idx = static_cast<uint32_t>(IntegerValue::Get(chunk->GetValue(3, row)));
-			rows.push_back(std::move(cur));
-		}
-	}
-	return rows;
-}
-
-void CommitSyncState(ClientContext &context, const Identifier &state_catalog, const string &subscription,
-                     const AgentTraceSyncLanceResult &res) {
-	if (res.updated_watermarks_len == 0 && res.updated_cursors_len == 0) {
-		return;
-	}
-	auto conn = Connection::CreateInternal(context);
-	ScopedTransaction tx(conn);
-
-	if (res.updated_watermarks_len > 0) {
-		auto wm_stmt = conn.Prepare(RenderCatalogSql(AGENT_TRACE_SQL_UPSERT_FILE_WATERMARK, state_catalog));
-		if (wm_stmt->HasError()) {
-			wm_stmt->GetErrorObject().Throw();
-		}
-		for (size_t i = 0; i < res.updated_watermarks_len; i++) {
-			const auto &wm = res.updated_watermarks[i];
-			vector<Value> params {
-			    Value(subscription),
-			    FfiVarchar(wm.file_key),
-			    FfiVarchar(wm.harness),
-			    FfiVarchar(wm.session_id),
-			    Value::BIGINT(static_cast<int64_t>(wm.generation)),
-			    Value::BIGINT(static_cast<int64_t>(wm.acked_offset)),
-			    FfiNullableVarchar(wm.cursor_token),
-			    FfiNullableVarchar(wm.prefix_4k_sha256),
-			    Value::BIGINT(wm.last_mtime_ns),
-			    Value::BIGINT(static_cast<int64_t>(wm.last_size)),
-			};
-			auto exec_res = wm_stmt->Execute(params);
-			if (exec_res->HasError()) {
-				exec_res->ThrowError();
+unique_ptr<LanceTargetBindData> ParseLanceTargetBind(ClientContext &context, const TableFunctionBindInput &input,
+                                                     const char *fn_name, bool allow_target_rows) {
+	auto data = make_uniq<LanceTargetBindData>();
+	for (const auto &parameter : input.named_parameters) {
+		const auto &param_name = parameter.first.GetIdentifierName();
+		const auto &val = parameter.second;
+		if (param_name == "state_catalog") {
+			data->state_catalog = Identifier(ParseNonBlankString(val, "state_catalog"));
+		} else if (param_name == "lance_uri") {
+			data->lance_uri = ParseOptionalNonBlankString(val, "lance_uri");
+		} else if (param_name == "subscription") {
+			data->subscription = ParseOptionalNonBlankString(val, "subscription");
+		} else if (allow_target_rows && param_name == "target_rows_per_fragment" && !val.IsNull()) {
+			const auto parsed = BigIntValue::Get(val);
+			if (parsed <= 0) {
+				throw InvalidInputException("target_rows_per_fragment must be > 0");
 			}
+			data->target_rows_per_fragment = static_cast<uint64_t>(parsed);
 		}
 	}
-
-	if (res.updated_cursors_len > 0) {
-		auto cur_stmt = conn.Prepare(RenderCatalogSql(AGENT_TRACE_SQL_UPSERT_SESSION_CURSOR, state_catalog));
-		if (cur_stmt->HasError()) {
-			cur_stmt->GetErrorObject().Throw();
-		}
-		for (size_t i = 0; i < res.updated_cursors_len; i++) {
-			const auto &cur = res.updated_cursors[i];
-			vector<Value> params {
-			    Value(subscription),
-			    FfiVarchar(cur.harness),
-			    FfiVarchar(cur.session_id),
-			    Value::BIGINT(cur.flushed_step_idx),
-			    Value::INTEGER(static_cast<int32_t>(cur.next_segment_idx)),
-			};
-			auto exec_res = cur_stmt->Execute(params);
-			if (exec_res->HasError()) {
-				exec_res->ThrowError();
-			}
-		}
+	if (data->lance_uri.empty() == data->subscription.empty()) {
+		throw InvalidInputException("%s requires exactly one of 'lance_uri' or 'subscription'", fn_name);
 	}
-
-	tx.Commit();
+	if (data->state_catalog.empty()) {
+		data->state_catalog = DatabaseManager::GetDefaultDatabase(context);
+	}
+	return data;
 }
 
-string ResolveTargetUri(ClientContext &context, const Identifier &state_catalog, const string &lance_uri,
-                        const string &subscription) {
-	if (!lance_uri.empty()) {
-		return ExpandLocalPathIfNeeded(context, lance_uri);
+string ResolveTargetUri(ClientContext &context, const LanceTargetBindData &bind_data) {
+	if (!bind_data.lance_uri.empty()) {
+		return ExpandLocalPathIfNeeded(context, bind_data.lance_uri);
 	}
-	const auto subs = LoadSubscriptions(context, state_catalog, subscription);
+	const auto subs = LoadSubscriptions(context, bind_data.state_catalog, bind_data.subscription);
 	if (subs.empty()) {
-		throw InvalidInputException("Subscription '%s' does not exist", subscription);
+		throw InvalidInputException("Subscription '%s' does not exist", bind_data.subscription);
 	}
 	return ExpandLocalPathIfNeeded(context, subs[0].lance.uri);
 }
@@ -188,8 +99,6 @@ string ResolveTargetUri(ClientContext &context, const Identifier &state_catalog,
 struct SyncOnceBindData : public TableFunctionData {
 	Identifier state_catalog;
 	string subscription_filter;
-	std::optional<uint64_t> max_bytes_per_stream;
-	std::optional<uint64_t> max_total_bytes;
 };
 
 struct SyncOnceState : public GlobalTableFunctionState {
@@ -197,17 +106,6 @@ struct SyncOnceState : public GlobalTableFunctionState {
 	vector<TraceSyncOutcome> outcomes;
 	idx_t offset = 0;
 };
-
-std::optional<uint64_t> ParsePositiveOptU64(const Value &val, const char *param_name) {
-	if (val.IsNull()) {
-		return std::nullopt;
-	}
-	const auto parsed = BigIntValue::Get(val);
-	if (parsed <= 0) {
-		throw InvalidInputException("%s must be > 0", param_name);
-	}
-	return static_cast<uint64_t>(parsed);
-}
 
 unique_ptr<FunctionData> BindSyncOnce(ClientContext &context, TableFunctionBindInput &input, vector<LogicalType> &types,
                                       vector<Identifier> &names) {
@@ -219,10 +117,6 @@ unique_ptr<FunctionData> BindSyncOnce(ClientContext &context, TableFunctionBindI
 			data->state_catalog = Identifier(ParseNonBlankString(val, "state_catalog"));
 		} else if (param_name == "subscription") {
 			data->subscription_filter = ParseOptionalNonBlankString(val, "subscription");
-		} else if (param_name == "max_bytes_per_stream") {
-			data->max_bytes_per_stream = ParsePositiveOptU64(val, "max_bytes_per_stream");
-		} else if (param_name == "max_total_bytes") {
-			data->max_total_bytes = ParsePositiveOptU64(val, "max_total_bytes");
 		}
 	}
 	if (data->state_catalog.empty()) {
@@ -231,8 +125,8 @@ unique_ptr<FunctionData> BindSyncOnce(ClientContext &context, TableFunctionBindI
 
 	types = {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::BIGINT,  LogicalType::BIGINT,
 	         LogicalType::BIGINT,  LogicalType::BIGINT,  LogicalType::BIGINT,  LogicalType::BOOLEAN};
-	names = {"subscription",     "lance_uri",     "lines_read",    "steps_normalized",
-	         "malformed_lines",  "segments_written", "lance_version", "compacted"};
+	names = {"subscription",    "lance_uri",        "lines_read",    "steps_normalized",
+	         "malformed_lines", "segments_written", "lance_version", "compacted"};
 	return std::move(data);
 }
 
@@ -253,8 +147,7 @@ void SyncOnceFunction(ClientContext &context, TableFunctionInput &input, DataChu
 		}
 		state.outcomes.reserve(subs.size());
 		for (const auto &sub : subs) {
-			state.outcomes.push_back(SyncSubscriptionOnce(context, bind_data.state_catalog, sub,
-			                                              bind_data.max_bytes_per_stream, bind_data.max_total_bytes));
+			state.outcomes.push_back(SyncSubscriptionOnce(context, bind_data.state_catalog, sub));
 		}
 		state.initialized = true;
 	}
@@ -278,43 +171,12 @@ void SyncOnceFunction(ClientContext &context, TableFunctionInput &input, DataChu
 
 // --- agent_trace_dataset_stats ---
 
-struct DatasetStatsBindData : public TableFunctionData {
-	Identifier state_catalog;
-	string lance_uri;
-	string subscription;
-};
-
-struct OneShotState : public GlobalTableFunctionState {
-	bool done = false;
-};
-
 unique_ptr<FunctionData> BindDatasetStats(ClientContext &context, TableFunctionBindInput &input,
                                           vector<LogicalType> &types, vector<Identifier> &names) {
-	auto data = make_uniq<DatasetStatsBindData>();
-	for (const auto &parameter : input.named_parameters) {
-		const auto &param_name = parameter.first.GetIdentifierName();
-		const auto &val = parameter.second;
-		if (param_name == "state_catalog") {
-			data->state_catalog = Identifier(ParseNonBlankString(val, "state_catalog"));
-		} else if (param_name == "lance_uri") {
-			data->lance_uri = ParseOptionalNonBlankString(val, "lance_uri");
-		} else if (param_name == "subscription") {
-			data->subscription = ParseOptionalNonBlankString(val, "subscription");
-		}
-	}
-	if (data->lance_uri.empty() == data->subscription.empty()) {
-		throw InvalidInputException("agent_trace_dataset_stats requires exactly one of 'lance_uri' or 'subscription'");
-	}
-	if (data->state_catalog.empty()) {
-		data->state_catalog = DatabaseManager::GetDefaultDatabase(context);
-	}
+	auto data = ParseLanceTargetBind(context, input, "agent_trace_dataset_stats", false);
 	types = {LogicalType::VARCHAR, LogicalType::BOOLEAN, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT};
 	names = {"lance_uri", "exists", "lance_version", "row_count", "fragment_count"};
 	return std::move(data);
-}
-
-unique_ptr<GlobalTableFunctionState> InitOneShot(ClientContext &, TableFunctionInitInput &) {
-	return make_uniq<OneShotState>();
 }
 
 void DatasetStatsFunction(ClientContext &context, TableFunctionInput &input, DataChunk &output) {
@@ -323,8 +185,8 @@ void DatasetStatsFunction(ClientContext &context, TableFunctionInput &input, Dat
 		output.CheckCardinality(0);
 		return;
 	}
-	const auto &bind_data = input.bind_data->Cast<DatasetStatsBindData>();
-	const string uri = ResolveTargetUri(context, bind_data.state_catalog, bind_data.lance_uri, bind_data.subscription);
+	const auto &bind_data = input.bind_data->Cast<LanceTargetBindData>();
+	const string uri = ResolveTargetUri(context, bind_data);
 	const auto storage_opts = ResolveLanceStorageOptions(context, uri);
 	const auto ffi_kvs = ToFfiKVs(storage_opts);
 
@@ -335,8 +197,7 @@ void DatasetStatsFunction(ClientContext &context, TableFunctionInput &input, Dat
 	};
 	AgentTraceDatasetStats stats {};
 	char *err = nullptr;
-	const int32_t rc = agent_trace_ffi_dataset_stats(&req, &stats, &err);
-	CheckFfiResult(rc, err);
+	CheckFfiResult(agent_trace_ffi_dataset_stats(&req, &stats, &err), err);
 
 	output.data[0].Append(Value(uri));
 	output.data[1].Append(Value::BOOLEAN(stats.exists));
@@ -350,35 +211,9 @@ void DatasetStatsFunction(ClientContext &context, TableFunctionInput &input, Dat
 
 // --- agent_trace_compact ---
 
-struct CompactBindData : public TableFunctionData {
-	Identifier state_catalog;
-	string lance_uri;
-	string subscription;
-	std::optional<uint64_t> target_rows_per_fragment;
-};
-
 unique_ptr<FunctionData> BindCompact(ClientContext &context, TableFunctionBindInput &input, vector<LogicalType> &types,
                                      vector<Identifier> &names) {
-	auto data = make_uniq<CompactBindData>();
-	for (const auto &parameter : input.named_parameters) {
-		const auto &param_name = parameter.first.GetIdentifierName();
-		const auto &val = parameter.second;
-		if (param_name == "state_catalog") {
-			data->state_catalog = Identifier(ParseNonBlankString(val, "state_catalog"));
-		} else if (param_name == "lance_uri") {
-			data->lance_uri = ParseOptionalNonBlankString(val, "lance_uri");
-		} else if (param_name == "subscription") {
-			data->subscription = ParseOptionalNonBlankString(val, "subscription");
-		} else if (param_name == "target_rows_per_fragment") {
-			data->target_rows_per_fragment = ParsePositiveOptU64(val, "target_rows_per_fragment");
-		}
-	}
-	if (data->lance_uri.empty() == data->subscription.empty()) {
-		throw InvalidInputException("agent_trace_compact requires exactly one of 'lance_uri' or 'subscription'");
-	}
-	if (data->state_catalog.empty()) {
-		data->state_catalog = DatabaseManager::GetDefaultDatabase(context);
-	}
+	auto data = ParseLanceTargetBind(context, input, "agent_trace_compact", true);
 	types = {LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::BIGINT,
 	         LogicalType::BIGINT,  LogicalType::BIGINT, LogicalType::BIGINT};
 	names = {"lance_uri", "fragments_removed", "fragments_added", "files_removed", "files_added", "lance_version"};
@@ -391,8 +226,8 @@ void CompactFunction(ClientContext &context, TableFunctionInput &input, DataChun
 		output.CheckCardinality(0);
 		return;
 	}
-	const auto &bind_data = input.bind_data->Cast<CompactBindData>();
-	const string uri = ResolveTargetUri(context, bind_data.state_catalog, bind_data.lance_uri, bind_data.subscription);
+	const auto &bind_data = input.bind_data->Cast<LanceTargetBindData>();
+	const string uri = ResolveTargetUri(context, bind_data);
 	const auto storage_opts = ResolveLanceStorageOptions(context, uri);
 	const auto ffi_kvs = ToFfiKVs(storage_opts);
 
@@ -404,8 +239,7 @@ void CompactFunction(ClientContext &context, TableFunctionInput &input, DataChun
 	};
 	AgentTraceCompactionReport report {};
 	char *err = nullptr;
-	const int32_t rc = agent_trace_ffi_compact_dataset(&req, &report, &err);
-	CheckFfiResult(rc, err);
+	CheckFfiResult(agent_trace_ffi_compact_dataset(&req, &report, &err), err);
 
 	output.data[0].Append(Value(uri));
 	output.data[1].Append(Value::BIGINT(static_cast<int64_t>(report.fragments_removed)));
@@ -420,8 +254,7 @@ void CompactFunction(ClientContext &context, TableFunctionInput &input, DataChun
 } // namespace
 
 TraceSyncOutcome SyncSubscriptionOnce(ClientContext &context, const Identifier &state_catalog,
-                                      const TraceSubscriptionConfig &sub, std::optional<uint64_t> max_bytes_per_stream,
-                                      std::optional<uint64_t> max_total_bytes) {
+                                      const TraceSubscriptionConfig &sub) {
 	auto &fs = FileSystem::GetFileSystem(context);
 	const string expanded_root = sub.source.root_dir.empty() ? "" : fs.ExpandPath(sub.source.root_dir);
 	const string home_dir = fs.GetHomeDirectory();
@@ -431,37 +264,12 @@ TraceSyncOutcome SyncSubscriptionOnce(ClientContext &context, const Identifier &
 	vector<StoredCursor> stored_cursors;
 	{
 		auto conn = Connection::CreateInternal(context);
-		stored_wms = LoadWatermarks(conn, state_catalog, sub.name);
-		stored_cursors = LoadCursors(conn, state_catalog, sub.name);
+		stored_wms = LoadFileWatermarks(conn, state_catalog, sub.name);
+		stored_cursors = LoadSessionCursors(conn, state_catalog, sub.name);
 	}
 
-	vector<AgentTraceWatermark> ffi_wms;
-	ffi_wms.reserve(stored_wms.size());
-	for (const auto &wm : stored_wms) {
-		ffi_wms.push_back(AgentTraceWatermark {
-		    ToFfiStr(wm.file_key),
-		    ToFfiStr(wm.harness),
-		    ToFfiStr(wm.session_id),
-		    static_cast<uint64_t>(wm.generation),
-		    static_cast<uint64_t>(wm.acked_offset),
-		    ToFfiStr(wm.cursor_token),
-		    ToFfiStr(wm.prefix_4k_sha256),
-		    wm.last_mtime_ns,
-		    static_cast<uint64_t>(wm.last_size),
-		});
-	}
-
-	vector<AgentTraceSessionCursor> ffi_cursors;
-	ffi_cursors.reserve(stored_cursors.size());
-	for (const auto &cur : stored_cursors) {
-		ffi_cursors.push_back(AgentTraceSessionCursor {
-		    ToFfiStr(cur.harness),
-		    ToFfiStr(cur.session_id),
-		    cur.flushed_step_idx,
-		    cur.next_segment_idx,
-		});
-	}
-
+	const auto ffi_wms = ToFfiWatermarks(stored_wms);
+	const auto ffi_cursors = ToFfiCursors(stored_cursors);
 	const auto storage_opts = ResolveLanceStorageOptions(context, resolved_uri);
 	const auto ffi_kvs = ToFfiKVs(storage_opts);
 	const std::optional<uint64_t> min_frags =
@@ -482,8 +290,6 @@ TraceSyncOutcome SyncSubscriptionOnce(ClientContext &context, const Identifier &
 	    ffi_wms.size(),
 	    ffi_cursors.empty() ? nullptr : ffi_cursors.data(),
 	    ffi_cursors.size(),
-	    ToFfiOptU64(max_bytes_per_stream),
-	    ToFfiOptU64(max_total_bytes),
 	};
 
 	AgentTraceSyncLanceResult *raw_res = nullptr;
@@ -493,7 +299,13 @@ TraceSyncOutcome SyncSubscriptionOnce(ClientContext &context, const Identifier &
 	CheckFfiResult(rc, err);
 
 	// Only persist updated watermarks & session cursors AFTER Lance append succeeded.
-	CommitSyncState(context, state_catalog, sub.name, *res);
+	if (res->updated_watermarks_len > 0 || res->updated_cursors_len > 0) {
+		auto conn = Connection::CreateInternal(context);
+		ScopedTransaction tx(conn);
+		UpsertFileWatermarks(conn, state_catalog, sub.name, res->updated_watermarks, res->updated_watermarks_len);
+		UpsertSessionCursors(conn, state_catalog, sub.name, res->updated_cursors, res->updated_cursors_len);
+		tx.Commit();
+	}
 
 	TraceSyncOutcome outcome;
 	outcome.subscription = sub.name;
@@ -514,8 +326,6 @@ void RegisterTraceSync(ExtensionLoader &loader) {
 	sync_once.GetSignature().WithTypedKwargs("options", [](TypedKwargs &options) {
 		options.Add("state_catalog", LogicalType::VARCHAR);
 		options.Add("subscription", LogicalType::VARCHAR);
-		options.Add("max_bytes_per_stream", LogicalType::BIGINT);
-		options.Add("max_total_bytes", LogicalType::BIGINT);
 	});
 	loader.RegisterFunction(sync_once);
 

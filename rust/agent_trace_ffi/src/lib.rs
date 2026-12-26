@@ -38,47 +38,14 @@ unsafe fn run_ffi<T, F>(out_result: *mut *mut T, out_error: *mut *mut c_char, f:
 where
     F: FnOnce() -> Result<Box<T>, String>,
 {
-    if !out_result.is_null() {
-        // SAFETY: Caller guarantees `out_result` is writable when non-null.
-        unsafe { *out_result = ptr::null_mut() };
-    }
-    if !out_error.is_null() {
-        // SAFETY: Caller guarantees `out_error` is writable when non-null.
-        unsafe { *out_error = ptr::null_mut() };
-    }
-    if out_result.is_null() {
-        // SAFETY: `out_error` checked inside `write_error`.
-        unsafe { write_error(out_error, "out_result pointer must not be NULL") };
-        return 1;
-    }
-
-    match panic::catch_unwind(AssertUnwindSafe(f)) {
-        Ok(Ok(boxed)) => {
-            // SAFETY: `out_result` is non-null and writable per caller preconditions.
-            unsafe { *out_result = Box::into_raw(boxed) };
-            0
-        }
-        Ok(Err(msg)) => {
-            // SAFETY: `out_error` checked inside `write_error`.
-            unsafe { write_error(out_error, &msg) };
-            1
-        }
-        Err(_) => {
-            // SAFETY: `out_error` checked inside `write_error`.
-            unsafe { write_error(out_error, "panic across agent_trace_ffi boundary") };
-            1
-        }
-    }
+    // SAFETY: Output pointer validity is forwarded from caller preconditions.
+    unsafe { run_ffi_value(out_result, out_error, || f().map(Box::into_raw)) }
 }
 
-unsafe fn run_ffi_value<T: Default, F>(out_result: *mut T, out_error: *mut *mut c_char, f: F) -> i32
+unsafe fn run_ffi_value<T: Copy, F>(out_result: *mut T, out_error: *mut *mut c_char, f: F) -> i32
 where
     F: FnOnce() -> Result<T, String>,
 {
-    if !out_result.is_null() {
-        // SAFETY: Caller guarantees `out_result` is writable when non-null.
-        unsafe { *out_result = T::default() };
-    }
     if !out_error.is_null() {
         // SAFETY: Caller guarantees `out_error` is writable when non-null.
         unsafe { *out_error = ptr::null_mut() };
@@ -88,6 +55,8 @@ where
         unsafe { write_error(out_error, "out_result pointer must not be NULL") };
         return 1;
     }
+    // SAFETY: `out_result` is non-null and writable per caller preconditions.
+    unsafe { ptr::write_bytes(out_result, 0, 1) };
 
     match panic::catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(val)) => {
@@ -406,10 +375,6 @@ pub unsafe extern "C" fn agent_trace_ffi_sync_lance(
                 compact_min_fragments,
                 watermarks,
                 cursors,
-                read_options: ReadOptions {
-                    max_bytes_per_stream: req.max_bytes_per_stream.into_option(),
-                    max_total_bytes: req.max_total_bytes.into_option(),
-                },
             })
         })
     }
@@ -666,8 +631,6 @@ mod tests {
             watermarks_len: 0,
             cursors: ptr::null(),
             cursors_len: 0,
-            max_bytes_per_stream: AgentTraceOpt::default(),
-            max_total_bytes: AgentTraceOpt::default(),
         };
         let (mut sync_out1, mut err) = (ptr::null_mut(), ptr::null_mut());
         assert_eq!(

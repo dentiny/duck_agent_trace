@@ -4,6 +4,8 @@ use std::ffi::{c_char, c_void};
 use std::ptr;
 use std::slice;
 
+use agent_trace_tail::FileWatermarkState;
+
 /// Non-owning UTF-8 byte slice across the C-ABI boundary.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -165,6 +167,22 @@ pub struct AgentTraceWatermark {
     pub last_size: u64,
 }
 
+impl AgentTraceWatermark {
+    pub fn from_state(arena: &mut StringArena, wm: FileWatermarkState) -> Self {
+        Self {
+            file_key: arena.push(wm.file_key),
+            harness: arena.push(wm.harness),
+            session_id: arena.push(wm.session_id),
+            generation: wm.generation,
+            acked_offset: wm.acked_offset,
+            cursor_token: arena.push_opt(wm.cursor_token),
+            prefix_4k_sha256: arena.push_opt(wm.prefix_4k_sha256),
+            last_mtime_ns: wm.last_mtime_ns,
+            last_size: wm.last_size,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct AgentTraceSessionCursor {
@@ -263,8 +281,6 @@ pub struct AgentTraceSyncLanceRequest {
     pub watermarks_len: usize,
     pub cursors: *const AgentTraceSessionCursor,
     pub cursors_len: usize,
-    pub max_bytes_per_stream: AgentTraceOpt<u64>,
-    pub max_total_bytes: AgentTraceOpt<u64>,
 }
 
 #[repr(C)]
