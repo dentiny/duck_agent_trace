@@ -95,8 +95,8 @@ public:
 		Stop();
 	}
 
-	StartSummary Start(DatabaseInstance &db, const Identifier &catalog, const string &sub_filter,
-	                   bool initial_sync) DUCKDB_EXCLUDES(mu) {
+	StartSummary Start(DatabaseInstance &db, const Identifier &catalog, const string &sub_filter, bool initial_sync)
+	    DUCKDB_EXCLUDES(mu) {
 		std::thread old_thread;
 		StartSummary summary;
 
@@ -136,9 +136,8 @@ public:
 
 			const uint64_t run_id = ++generation;
 			weak_ptr<DatabaseInstance> db_weak = db.shared_from_this();
-			worker_thread = std::thread([this, db_weak, catalog, sub_filter, run_id]() {
-				RunLoop(db_weak, catalog, sub_filter, run_id);
-			});
+			worker_thread = std::thread(
+			    [this, db_weak, catalog, sub_filter, run_id]() { RunLoop(db_weak, catalog, sub_filter, run_id); });
 
 			if (initial_sync) {
 				while (generation == run_id && running && !stop_requested && !initial_cycle_done) {
@@ -211,8 +210,8 @@ private:
 		}
 	}
 
-	void RunLoop(weak_ptr<DatabaseInstance> db_weak, Identifier catalog, string sub_filter,
-	             uint64_t run_id) DUCKDB_EXCLUDES(mu) {
+	void RunLoop(weak_ptr<DatabaseInstance> db_weak, Identifier catalog, string sub_filter, uint64_t run_id)
+	    DUCKDB_EXCLUDES(mu) {
 		using Clock = std::chrono::steady_clock;
 		std::unordered_map<string, Clock::time_point> next_due;
 
@@ -470,9 +469,16 @@ unique_ptr<FunctionData> BindStatus(ClientContext &, TableFunctionBindInput &, v
 	types = {LogicalType::BOOLEAN,      LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::BIGINT,
 	         LogicalType::BIGINT,       LogicalType::BIGINT,  LogicalType::BIGINT,  LogicalType::BIGINT,
 	         LogicalType::TIMESTAMP_TZ, LogicalType::BIGINT,  LogicalType::VARCHAR};
-	names = {"running",          "state_catalog",          "subscription",    "cycles_completed",
-	         "total_lines_read", "total_steps_normalized", "total_segments_written",
-	         "error_count",      "last_sync_at",           "last_lance_version",
+	names = {"running",
+	         "state_catalog",
+	         "subscription",
+	         "cycles_completed",
+	         "total_lines_read",
+	         "total_steps_normalized",
+	         "total_segments_written",
+	         "error_count",
+	         "last_sync_at",
+	         "last_lance_version",
 	         "last_error"};
 	return nullptr;
 }

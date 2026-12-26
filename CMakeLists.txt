@@ -12,7 +12,8 @@ set(CMAKE_CXX_STANDARD
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Build the Rust FFI staticlib (`agent-trace-tail` + `agent-trace-core` + `agent-trace-lance`).
+# Build the Rust FFI staticlib (`agent-trace-tail` + `agent-trace-core` +
+# `agent-trace-lance`).
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 set(AGENT_TRACE_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rust/agent_trace_ffi")
 set(AGENT_TRACE_CARGO_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/cargo-target")
@@ -27,39 +28,50 @@ endif()
 
 if(WIN32)
   set(AGENT_TRACE_RUST_LIB
-      "${AGENT_TRACE_CARGO_TARGET_DIR}/${AGENT_TRACE_CARGO_PROFILE}/agent_trace_ffi.lib")
+      "${AGENT_TRACE_CARGO_TARGET_DIR}/${AGENT_TRACE_CARGO_PROFILE}/agent_trace_ffi.lib"
+  )
 else()
   set(AGENT_TRACE_RUST_LIB
-      "${AGENT_TRACE_CARGO_TARGET_DIR}/${AGENT_TRACE_CARGO_PROFILE}/libagent_trace_ffi.a")
+      "${AGENT_TRACE_CARGO_TARGET_DIR}/${AGENT_TRACE_CARGO_PROFILE}/libagent_trace_ffi.a"
+  )
 endif()
 
-file(GLOB_RECURSE AGENT_TRACE_RUST_SOURCES CONFIGURE_DEPENDS
-     "${AGENT_TRACE_RUST_DIR}/Cargo.toml"
-     "${AGENT_TRACE_RUST_DIR}/Cargo.lock"
-     "${AGENT_TRACE_RUST_DIR}/src/*.rs"
-     "${AGENT_TRACE_RUST_DIR}/include/*.h")
+file(
+  GLOB_RECURSE
+  AGENT_TRACE_RUST_SOURCES
+  CONFIGURE_DEPENDS
+  "${AGENT_TRACE_RUST_DIR}/Cargo.toml"
+  "${AGENT_TRACE_RUST_DIR}/Cargo.lock"
+  "${AGENT_TRACE_RUST_DIR}/src/*.rs"
+  "${AGENT_TRACE_RUST_DIR}/include/*.h")
 
 add_custom_command(
   OUTPUT "${AGENT_TRACE_RUST_LIB}"
   COMMAND
-    ${CMAKE_COMMAND} -E env
-    "CARGO_TARGET_DIR=${AGENT_TRACE_CARGO_TARGET_DIR}"
-    "${CARGO_EXECUTABLE}" build --lib ${AGENT_TRACE_CARGO_FLAGS}
-    --manifest-path "${AGENT_TRACE_RUST_DIR}/Cargo.toml"
+    ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${AGENT_TRACE_CARGO_TARGET_DIR}"
+    "${CARGO_EXECUTABLE}" build --lib ${AGENT_TRACE_CARGO_FLAGS} --manifest-path
+    "${AGENT_TRACE_RUST_DIR}/Cargo.toml"
   DEPENDS ${AGENT_TRACE_RUST_SOURCES}
   WORKING_DIRECTORY "${AGENT_TRACE_RUST_DIR}"
-  COMMENT "Building Rust staticlib agent_trace_ffi (${AGENT_TRACE_CARGO_PROFILE})"
+  COMMENT
+    "Building Rust staticlib agent_trace_ffi (${AGENT_TRACE_CARGO_PROFILE})"
   VERBATIM)
 
 add_custom_target(agent_trace_ffi_build DEPENDS "${AGENT_TRACE_RUST_LIB}")
 
 set(AGENT_TRACE_RUST_SYS_LIBS "")
 if(APPLE)
-  list(APPEND AGENT_TRACE_RUST_SYS_LIBS
-       "-framework Security" "-framework SystemConfiguration"
-       "-framework CoreFoundation" iconv)
+  list(APPEND AGENT_TRACE_RUST_SYS_LIBS "-framework Security"
+       "-framework SystemConfiguration" "-framework CoreFoundation" iconv)
 elseif(WIN32)
-  list(APPEND AGENT_TRACE_RUST_SYS_LIBS ws2_32 userenv bcrypt ntdll advapi32)
+  list(
+    APPEND
+    AGENT_TRACE_RUST_SYS_LIBS
+    ws2_32
+    userenv
+    bcrypt
+    ntdll
+    advapi32)
 else()
   list(APPEND AGENT_TRACE_RUST_SYS_LIBS pthread dl m)
 endif()
@@ -85,8 +97,8 @@ function(collect_agent_trace_migrations scope_dir var_name out_entries)
     endif()
     if(NOT filename MATCHES "^([0-9][0-9][0-9][0-9])\\.sql$")
       message(
-        FATAL_ERROR
-          "Unexpected migration filename in ${scope_dir}: ${filename}")
+        FATAL_ERROR "Unexpected migration filename in ${scope_dir}: ${filename}"
+      )
     endif()
     set(version_str "${CMAKE_MATCH_1}")
     string(REGEX REPLACE "^0+" "" version_num "${version_str}")
@@ -103,8 +115,8 @@ function(collect_agent_trace_migrations scope_dir var_name out_entries)
 
     file(READ "${sql_file}" up_sql)
     file(READ "${rollback_file}" down_sql)
-    if(up_sql MATCHES "\\)agent_trace_sql\""
-       OR down_sql MATCHES "\\)agent_trace_sql\"")
+    if(up_sql MATCHES "\\)agent_trace_sql\"" OR down_sql MATCHES
+                                                "\\)agent_trace_sql\"")
       message(
         FATAL_ERROR
           "Migration SQL contains C++ raw-string delimiter: ${scope_dir}/${version_str}"
@@ -112,9 +124,7 @@ function(collect_agent_trace_migrations scope_dir var_name out_entries)
     endif()
 
     string(
-      APPEND
-      entries
-      "    {${version_num}, \"${scope_dir}/${version_str}\", "
+      APPEND entries "    {${version_num}, \"${scope_dir}/${version_str}\", "
       "R\"agent_trace_sql(${up_sql})agent_trace_sql\", "
       "R\"agent_trace_sql(${down_sql})agent_trace_sql\"},\n")
   endforeach()
@@ -170,29 +180,20 @@ foreach(sql_file IN LISTS query_sql_files)
   file(READ "${sql_file}" query_sql)
   if(query_sql MATCHES "\\)agent_trace_sql\"")
     message(
-      FATAL_ERROR
-        "Query SQL contains C++ raw-string delimiter: sql/${filename}")
+      FATAL_ERROR "Query SQL contains C++ raw-string delimiter: sql/${filename}"
+    )
   endif()
-  string(
-    APPEND
-    query_entries
-    "inline constexpr std::string_view AGENT_TRACE_SQL_${const_suffix} =\n"
-    "    R\"agent_trace_sql(${query_sql})agent_trace_sql\";\n\n")
+  string(APPEND query_entries
+         "inline constexpr std::string_view AGENT_TRACE_SQL_${const_suffix} =\n"
+         "    R\"agent_trace_sql(${query_sql})agent_trace_sql\";\n\n")
 endforeach()
 
-file(
-  WRITE "${EMBEDDED_QUERIES_HEADER}"
-  "#pragma once\n\n"
-  "#include <string_view>\n\n"
-  "namespace duckdb {\n\n"
-  "${query_entries}"
-  "} // namespace duckdb\n")
+file(WRITE "${EMBEDDED_QUERIES_HEADER}"
+     "#pragma once\n\n" "#include <string_view>\n\n" "namespace duckdb {\n\n"
+     "${query_entries}" "} // namespace duckdb\n")
 
 include_directories(
-  ${CMAKE_CURRENT_BINARY_DIR}
-  src
-  src/include
-  "${AGENT_TRACE_RUST_DIR}/include"
+  ${CMAKE_CURRENT_BINARY_DIR} src src/include "${AGENT_TRACE_RUST_DIR}/include"
   ${DUCKDB_EXTENSION_DUCK_SCHEMA_INCLUDE_PATH})
 
 set(EXTENSION_SOURCES

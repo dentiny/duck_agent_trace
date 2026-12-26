@@ -108,15 +108,15 @@ char *agent_trace_ffi_version(void);
 // All typed FFI functions return 0 on success (populating *out_result) or non-zero on error
 // (populating *out_error with a NUL-terminated UTF-8 message to be freed via
 // agent_trace_ffi_free_string).
-int32_t agent_trace_ffi_sync_lance(const AgentTraceSyncLanceRequest *req,
-                                   AgentTraceSyncLanceResult **out_result, char **out_error);
+int32_t agent_trace_ffi_sync_lance(const AgentTraceSyncLanceRequest *req, AgentTraceSyncLanceResult **out_result,
+                                   char **out_error);
 void agent_trace_ffi_free_sync_lance_result(AgentTraceSyncLanceResult *result);
 
-int32_t agent_trace_ffi_dataset_stats(const AgentTraceLanceTargetRequest *req,
-                                      AgentTraceDatasetStats *out_result, char **out_error);
+int32_t agent_trace_ffi_dataset_stats(const AgentTraceLanceTargetRequest *req, AgentTraceDatasetStats *out_result,
+                                      char **out_error);
 
-int32_t agent_trace_ffi_compact_dataset(const AgentTraceCompactRequest *req,
-                                        AgentTraceCompactionReport *out_result, char **out_error);
+int32_t agent_trace_ffi_compact_dataset(const AgentTraceCompactRequest *req, AgentTraceCompactionReport *out_result,
+                                        char **out_error);
 
 void agent_trace_ffi_free_string(char *ptr);
 

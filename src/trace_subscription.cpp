@@ -50,9 +50,8 @@ Value ToSourceStruct(const TraceSourceConfig &src) {
 }
 
 Value ToLanceStruct(const LanceSinkConfig &lance) {
-	return Value::STRUCT(LanceStructType(),
-	                     {Value(lance.uri), Value::INTEGER(lance.max_steps_per_segment),
-	                      NullableInt32(lance.compact_min_fragments)});
+	return Value::STRUCT(LanceStructType(), {Value(lance.uri), Value::INTEGER(lance.max_steps_per_segment),
+	                                         NullableInt32(lance.compact_min_fragments)});
 }
 
 unique_ptr<QueryResult> RunQuery(Connection &conn, std::string_view sql_template, const Identifier &catalog,
@@ -135,8 +134,8 @@ void ParseSourceStruct(const Value &val, bool allow_null, SubscriptionPatch &pat
 
 void ParseLanceStruct(const Value &val, SubscriptionPatch &patch) {
 	if (val.IsNull() || val.type().id() != LogicalTypeId::STRUCT) {
-		throw InvalidInputException(
-		    "lance must be a non-null STRUCT(uri VARCHAR, max_steps_per_segment INTEGER, compact_min_fragments INTEGER)");
+		throw InvalidInputException("lance must be a non-null STRUCT(uri VARCHAR, max_steps_per_segment INTEGER, "
+		                            "compact_min_fragments INTEGER)");
 	}
 	const auto &children = StructValue::GetChildren(val);
 	for (idx_t i = 0; i < children.size(); i++) {
@@ -174,8 +173,8 @@ void ParseLanceStruct(const Value &val, SubscriptionPatch &patch) {
 }
 
 void DefineSubscriptionColumns(vector<LogicalType> &types, vector<Identifier> &names) {
-	types = {LogicalType::VARCHAR, SourceStructType(),  LanceStructType(),
-	         LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::TIMESTAMP_TZ, LogicalType::TIMESTAMP_TZ};
+	types = {LogicalType::VARCHAR, SourceStructType(),        LanceStructType(),        LogicalType::VARCHAR,
+	         LogicalType::BIGINT,  LogicalType::TIMESTAMP_TZ, LogicalType::TIMESTAMP_TZ};
 	names = {"name", "source", "lance", "user_id", "poll_interval_ms", "created_at", "updated_at"};
 }
 
@@ -207,8 +206,9 @@ vector<TraceSubscriptionConfig> LoadSubscriptionsOnConnection(Connection &conn, 
 			const auto &lance_children = StructValue::GetChildren(lance_val);
 			sub.lance.uri = StringValue::Get(lance_children[0]);
 			sub.lance.max_steps_per_segment = IntegerValue::Get(lance_children[1]);
-			sub.lance.compact_min_fragments =
-			    lance_children[2].IsNull() ? std::nullopt : std::optional<int32_t>(IntegerValue::Get(lance_children[2]));
+			sub.lance.compact_min_fragments = lance_children[2].IsNull()
+			                                      ? std::nullopt
+			                                      : std::optional<int32_t>(IntegerValue::Get(lance_children[2]));
 
 			const auto uid_val = chunk->GetValue(3, row);
 			sub.user_id = uid_val.IsNull() ? "" : StringValue::Get(uid_val);
@@ -353,7 +353,8 @@ void SubscriptionMutationFunction(ClientContext &context, TableFunctionInput &in
 		}
 		bind_data.patch.ApplyTo(cfg);
 
-		const auto sql = bind_data.is_update ? AGENT_TRACE_SQL_UPDATE_SUBSCRIPTION : AGENT_TRACE_SQL_UPSERT_SUBSCRIPTION;
+		const auto sql =
+		    bind_data.is_update ? AGENT_TRACE_SQL_UPDATE_SUBSCRIPTION : AGENT_TRACE_SQL_UPSERT_SUBSCRIPTION;
 		ExecuteSubscriptionWrite(conn, sql, bind_data.state_catalog, cfg);
 
 		auto reloaded = LoadSubscriptionsOnConnection(conn, bind_data.state_catalog, bind_data.name);

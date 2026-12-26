@@ -1,0 +1,198 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 590" width="1160" height="590" role="img" aria-label="duck_agent_trace architecture diagram">
+  <defs>
+    <style>
+      .title { font: 700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #0F172A; }
+      .subtitle { font: 400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #475569; }
+      .section-title { font: 700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; letter-spacing: 0.3px; }
+      .card-title { font: 600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #0F172A; }
+      .body { font: 400 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #334155; }
+      .mono { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #0F172A; }
+      .mono-sm { font: 500 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #334155; }
+      .code-kw { font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #93C5FD; }
+      .code-id { font: 500 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #E2E8F0; }
+      .code-str { font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #6EE7B7; }
+      .badge-text { font: 700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #FFFFFF; }
+      .arrow-label { font: 600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #475569; }
+    </style>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#64748B"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#EA580C"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#059669"/>
+    </marker>
+    <filter id="shadow" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="4" y="4" width="1152" height="582" rx="16" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="40" class="title">duck_agent_trace Architecture</text>
+  <text x="32" y="61" class="subtitle">Thin DuckDB C++ Extension  ·  Typed #[repr(C)] C-ABI Bridge  ·  Rust Tail / ATIF-v1.8 / Lance Pipeline</text>
+
+  <!-- Column 1: Local Coding Agent Sources -->
+  <g filter="url(#shadow)">
+    <rect x="28" y="88" width="212" height="466" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  </g>
+  <rect x="28" y="88" width="212" height="34" rx="12" fill="#F1F5F9"/>
+  <rect x="28" y="108" width="212" height="14" fill="#F1F5F9"/>
+  <text x="44" y="110" class="section-title" fill="#334155">CODING AGENT LOGS</text>
+
+  <rect x="44" y="140" width="180" height="74" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="56" y="162" class="card-title">Claude Code</text>
+  <text x="56" y="180" class="mono-sm">~/.claude/projects/</text>
+  <text x="56" y="196" class="body">Append-only session JSONL</text>
+
+  <rect x="44" y="230" width="180" height="74" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="56" y="252" class="card-title">Codex</text>
+  <text x="56" y="270" class="mono-sm">~/.codex/sessions/</text>
+  <text x="56" y="286" class="body">Rollout JSONL events</text>
+
+  <rect x="44" y="320" width="180" height="74" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="56" y="342" class="card-title">Cursor</text>
+  <text x="56" y="360" class="mono-sm">agent-transcripts/*.jsonl</text>
+  <text x="56" y="376" class="body">Workspace transcripts</text>
+
+  <rect x="44" y="410" width="180" height="124" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="56" y="432" class="card-title">Antigravity &amp; Custom</text>
+  <text x="56" y="452" class="mono-sm">chunks/*.jsonl</text>
+  <text x="56" y="472" class="body">Multi-chunk stitching &amp;</text>
+  <text x="56" y="488" class="body">user-defined root_dir /</text>
+  <text x="56" y="504" class="body">custom harness logs</text>
+
+  <!-- Column 2 Top: DuckDB C++ Extension -->
+  <g filter="url(#shadow)">
+    <rect x="282" y="88" width="564" height="206" rx="12" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.8"/>
+  </g>
+  <rect x="282" y="88" width="564" height="34" rx="12" fill="#EFF6FF"/>
+  <rect x="282" y="108" width="564" height="14" fill="#EFF6FF"/>
+  <text x="298" y="110" class="section-title" fill="#1D4ED8">DUCKDB C++ EXTENSION LAYER (src/)  —  ZERO JSON / ZERO LANCE LOGIC</text>
+
+  <!-- SQL API Card -->
+  <rect x="298" y="134" width="262" height="72" rx="8" fill="#F8FAFC" stroke="#DBEAFE"/>
+  <text x="310" y="153" class="card-title">SQL Table Functions</text>
+  <text x="310" y="171" class="mono-sm">subscribe · update · unsubscribe</text>
+  <text x="310" y="187" class="mono-sm">sync_once · dataset_stats · compact</text>
+
+  <!-- Background Worker Card -->
+  <rect x="574" y="134" width="256" height="72" rx="8" fill="#F8FAFC" stroke="#DBEAFE"/>
+  <text x="586" y="153" class="card-title">Background Worker</text>
+  <text x="586" y="171" class="mono-sm">start · stop · status</text>
+  <text x="586" y="187" class="body">Per-DB ObjectCache · poll_interval_ms</text>
+
+  <!-- State Tables Card -->
+  <rect x="298" y="216" width="262" height="64" rx="8" fill="#EFF6FF" stroke="#BFDBFE"/>
+  <text x="310" y="235" class="card-title">duck_schema State Tables</text>
+  <text x="310" y="253" class="mono-sm">subscriptions · file_watermarks</text>
+  <text x="310" y="269" class="mono-sm">session_cursors (atomic tx commit)</text>
+
+  <!-- SecretManager Card -->
+  <rect x="574" y="216" width="256" height="64" rx="8" fill="#FEF3C7" stroke="#FCD34D"/>
+  <text x="586" y="235" class="card-title">Ephemeral SecretManager</text>
+  <text x="586" y="253" class="body">Resolves S3 / R2 / GCS / Azure secrets</text>
+  <text x="586" y="269" class="body">per call (never persisted to SQL)</text>
+
+  <!-- FFI Boundary Pill -->
+  <rect x="282" y="309" width="564" height="28" rx="14" fill="#0F172A"/>
+  <text x="564" y="327" text-anchor="middle" class="badge-text">Typed #[repr(C)] C-ABI  ·  sync_lance  |  dataset_stats  |  compact_dataset</text>
+
+  <!-- Column 2 Bottom: Rust FFI Staticlib -->
+  <g filter="url(#shadow)">
+    <rect x="282" y="352" width="564" height="202" rx="12" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.8"/>
+  </g>
+  <rect x="282" y="352" width="564" height="34" rx="12" fill="#FFF7ED"/>
+  <rect x="282" y="372" width="564" height="14" fill="#FFF7ED"/>
+  <text x="298" y="374" class="section-title" fill="#C2410C">RUST STATICLIB PIPELINE (rust/agent_trace_ffi)</text>
+
+  <!-- Stage 1: agent-trace-tail -->
+  <rect x="298" y="402" width="166" height="134" rx="8" fill="#FFF7ED" stroke="#FED7AA"/>
+  <text x="310" y="424" class="mono">1. agent-trace-tail</text>
+  <text x="310" y="446" class="body">• Multi-harness scan</text>
+  <text x="310" y="464" class="body">• Byte-offset tailing</text>
+  <text x="310" y="482" class="body">• Rewrite generation</text>
+  <text x="310" y="500" class="body">• Cross-chunk stitch</text>
+  <text x="310" y="518" class="body">• Watermark output</text>
+
+  <!-- Stage 2: agent-trace-core -->
+  <rect x="481" y="402" width="166" height="134" rx="8" fill="#FFF7ED" stroke="#FED7AA"/>
+  <text x="493" y="424" class="mono">2. agent-trace-core</text>
+  <text x="493" y="446" class="body">• Harness normalizers</text>
+  <text x="493" y="464" class="body">• Tool calls &amp; usage</text>
+  <text x="493" y="482" class="body">• Reasoning &amp; metrics</text>
+  <text x="493" y="500" class="body">• Malformed skip</text>
+  <text x="493" y="518" class="body">• Validated ATIF-v1.8</text>
+
+  <!-- Stage 3: agent-trace-lance -->
+  <rect x="664" y="402" width="166" height="134" rx="8" fill="#FFF7ED" stroke="#FED7AA"/>
+  <text x="676" y="424" class="mono">3. agent-trace-lance</text>
+  <text x="676" y="446" class="body">• Step segmentation</text>
+  <text x="676" y="464" class="body">• Session cursors</text>
+  <text x="676" y="482" class="body">• Arrow RecordBatch</text>
+  <text x="676" y="500" class="body">• Async Lance append</text>
+  <text x="676" y="518" class="body">• Auto / manual compact</text>
+
+  <!-- Column 3: Lance Datasets & Query -->
+  <g filter="url(#shadow)">
+    <rect x="888" y="88" width="244" height="466" rx="12" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.8"/>
+  </g>
+  <rect x="888" y="88" width="244" height="34" rx="12" fill="#ECFDF5"/>
+  <rect x="888" y="108" width="244" height="14" fill="#ECFDF5"/>
+  <text x="904" y="110" class="section-title" fill="#047857">LANCE STORAGE &amp; SQL QUERY</text>
+
+  <!-- Lance Dataset Card -->
+  <rect x="904" y="346" width="212" height="190" rx="8" fill="#ECFDF5" stroke="#A7F3D0"/>
+  <text x="916" y="368" class="card-title">Lance Datasets (*.lance)</text>
+  <text x="916" y="388" class="mono-sm">Local · s3:// · r2://</text>
+  <text x="916" y="404" class="mono-sm">gs:// · az:// · abfss://</text>
+  <line x1="916" y1="416" x2="1104" y2="416" stroke="#A7F3D0"/>
+  <text x="916" y="436" class="body">ATIF-v1.8 segment rows:</text>
+  <text x="916" y="454" class="mono-sm">trajectory_id · user_id</text>
+  <text x="916" y="470" class="mono-sm">harness · session_id</text>
+  <text x="916" y="486" class="mono-sm">segment_idx · step_count</text>
+  <text x="916" y="502" class="mono-sm">total_*_tokens · cost_usd</text>
+  <text x="916" y="518" class="mono-sm">atif_trajectory_json</text>
+
+  <!-- DuckDB Query Card -->
+  <rect x="904" y="140" width="212" height="148" rx="8" fill="#F8FAFC" stroke="#A7F3D0"/>
+  <text x="916" y="162" class="card-title">DuckDB lance Extension</text>
+  <text x="916" y="182" class="body">Zero-copy SQL analytics over</text>
+  <text x="916" y="198" class="body">written trajectory segments:</text>
+  <rect x="914" y="210" width="192" height="62" rx="6" fill="#0F172A"/>
+  <text x="924" y="230" class="code-kw">SELECT session_id,</text>
+  <text x="924" y="246" class="code-id">  total_output_tokens</text>
+  <text x="924" y="262" class="code-str">FROM 'traces.lance';</text>
+
+  <!-- Arrows -->
+  <!-- Sources -> Rust tail -->
+  <path d="M 240 469 L 294 469" stroke="#64748B" stroke-width="2" fill="none" marker-end="url(#arrow-slate)"/>
+  <text x="261" y="460" text-anchor="middle" class="arrow-label">JSONL</text>
+
+  <!-- State <-> C-ABI -->
+  <path d="M 429 280 L 429 307" stroke="#2563EB" stroke-width="2" fill="none" marker-start="url(#arrow-blue)" marker-end="url(#arrow-blue)"/>
+  <path d="M 429 337 L 429 350" stroke="#2563EB" stroke-width="2" fill="none" marker-start="url(#arrow-blue)" marker-end="url(#arrow-blue)"/>
+
+  <!-- Secrets -> C-ABI -> Rust -->
+  <path d="M 702 280 L 702 307" stroke="#EA580C" stroke-width="2" fill="none" marker-end="url(#arrow-orange)"/>
+  <path d="M 702 337 L 702 350" stroke="#EA580C" stroke-width="2" fill="none" marker-end="url(#arrow-orange)"/>
+
+  <!-- Rust internal pipeline arrows -->
+  <path d="M 464 469 L 478 469" stroke="#EA580C" stroke-width="2" fill="none" marker-end="url(#arrow-orange)"/>
+  <path d="M 647 469 L 661 469" stroke="#EA580C" stroke-width="2" fill="none" marker-end="url(#arrow-orange)"/>
+
+  <!-- Rust Lance -> Lance Storage -->
+  <path d="M 830 469 L 900 469" stroke="#059669" stroke-width="2.2" fill="none" marker-end="url(#arrow-emerald)"/>
+  <text x="867" y="458" text-anchor="middle" class="arrow-label">append</text>
+  <text x="867" y="484" text-anchor="middle" class="arrow-label">compact</text>
+
+  <!-- Lance Storage -> DuckDB Query -->
+  <path d="M 1010 346 L 1010 293" stroke="#059669" stroke-width="2" fill="none" marker-end="url(#arrow-emerald)"/>
+  <text x="1044" y="323" text-anchor="middle" class="arrow-label">SQL scan</text>
+</svg>

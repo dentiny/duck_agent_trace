@@ -41,8 +41,9 @@ struct FfiDeleter {
 	}
 };
 
-using SyncLanceResultPtr = std::unique_ptr<
-    AgentTraceSyncLanceResult, FfiDeleter<AgentTraceSyncLanceResult, agent_trace_ffi_free_sync_lance_result>>;
+using SyncLanceResultPtr =
+    std::unique_ptr<AgentTraceSyncLanceResult,
+                    FfiDeleter<AgentTraceSyncLanceResult, agent_trace_ffi_free_sync_lance_result>>;
 
 // Frees `err` (if non-null) and throws a DuckDB InvalidInputException or IOException when `rc != 0`.
 void CheckFfiResult(int32_t rc, char *err);
