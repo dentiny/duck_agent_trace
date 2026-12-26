@@ -4,14 +4,13 @@ INSERT INTO {{catalog}}.agent_trace_state.subscriptions (
     lance,
     user_id,
     poll_interval_ms,
-    enabled,
+    created_at,
     updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, now())
+VALUES ($1, $2, $3, $4, $5, now(), now())
 ON CONFLICT (name) DO UPDATE SET
     source = EXCLUDED.source,
     lance = EXCLUDED.lance,
     user_id = EXCLUDED.user_id,
     poll_interval_ms = EXCLUDED.poll_interval_ms,
-    enabled = EXCLUDED.enabled,
     updated_at = now();

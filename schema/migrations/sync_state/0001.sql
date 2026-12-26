@@ -26,7 +26,7 @@ CREATE TABLE agent_trace_state.subscriptions (
                       ),
     user_id           VARCHAR CHECK (user_id IS NULL OR regexp_matches(user_id, '\S')),
     poll_interval_ms  BIGINT  NOT NULL DEFAULT 300000 CHECK (poll_interval_ms >= 100),
-    enabled           BOOLEAN NOT NULL DEFAULT true,
+    created_at        TIMESTAMPTZ NOT NULL,
     updated_at        TIMESTAMPTZ NOT NULL
 );
 

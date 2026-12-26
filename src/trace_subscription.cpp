@@ -63,10 +63,53 @@ Value ToLanceStructValue(const LanceSinkConfig &lance) {
 	                      NullableInt32(lance.compact_min_fragments)});
 }
 
-TraceSourceConfig ParseSourceStruct(const Value &val) {
-	TraceSourceConfig src;
+struct SourcePatch {
+	std::optional<string> root_dir;
+	std::optional<string> harness;
+
+	bool Empty() const {
+		return !root_dir.has_value() && !harness.has_value();
+	}
+
+	void ApplyTo(TraceSourceConfig &target) const {
+		if (root_dir.has_value()) {
+			target.root_dir = *root_dir;
+		}
+		if (harness.has_value()) {
+			target.harness = *harness;
+		}
+	}
+};
+
+struct LancePatch {
+	std::optional<string> uri;
+	std::optional<int32_t> max_steps_per_segment;
+	std::optional<std::optional<int32_t>> compact_min_fragments;
+
+	bool Empty() const {
+		return !uri.has_value() && !max_steps_per_segment.has_value() && !compact_min_fragments.has_value();
+	}
+
+	void ApplyTo(LanceSinkConfig &target) const {
+		if (uri.has_value()) {
+			target.uri = *uri;
+		}
+		if (max_steps_per_segment.has_value()) {
+			target.max_steps_per_segment = *max_steps_per_segment;
+		}
+		if (compact_min_fragments.has_value()) {
+			target.compact_min_fragments = *compact_min_fragments;
+		}
+	}
+};
+
+SourcePatch ParseSourcePatch(const Value &val, bool allow_null_struct) {
+	SourcePatch patch;
 	if (val.IsNull()) {
-		return src;
+		if (allow_null_struct) {
+			return patch;
+		}
+		throw InvalidInputException("source must not be NULL");
 	}
 	if (val.type().id() != LogicalTypeId::STRUCT) {
 		throw InvalidInputException("source must be a STRUCT(root_dir VARCHAR, harness VARCHAR)");
@@ -79,25 +122,25 @@ TraceSourceConfig ParseSourceStruct(const Value &val) {
 			if (!child.IsNull() && child.type().id() != LogicalTypeId::VARCHAR) {
 				throw InvalidInputException("source.root_dir must be VARCHAR");
 			}
-			src.root_dir = ParseOptionalNonBlankString(child, "source.root_dir");
+			patch.root_dir = ParseOptionalNonBlankString(child, "source.root_dir");
 		} else if (key == "harness") {
 			if (!child.IsNull() && child.type().id() != LogicalTypeId::VARCHAR) {
 				throw InvalidInputException("source.harness must be VARCHAR");
 			}
-			src.harness = ParseOptionalNonBlankString(child, "source.harness");
+			patch.harness = ParseOptionalNonBlankString(child, "source.harness");
 		} else {
 			throw InvalidInputException("Unknown field '%s' in source struct (expected root_dir, harness)", key);
 		}
 	}
-	return src;
+	return patch;
 }
 
-LanceSinkConfig ParseLanceStruct(const Value &val) {
+LancePatch ParseLancePatch(const Value &val) {
 	if (val.IsNull() || val.type().id() != LogicalTypeId::STRUCT) {
 		throw InvalidInputException(
 		    "lance must be a non-null STRUCT(uri VARCHAR, max_steps_per_segment INTEGER, compact_min_fragments INTEGER)");
 	}
-	LanceSinkConfig lance;
+	LancePatch patch;
 	const auto &children = StructValue::GetChildren(val);
 	for (idx_t i = 0; i < children.size(); i++) {
 		const auto key = StringUtil::Lower(StructType::GetChildName(val.type(), i).GetIdentifierName());
@@ -106,7 +149,7 @@ LanceSinkConfig ParseLanceStruct(const Value &val) {
 			if (child.IsNull() || child.type().id() != LogicalTypeId::VARCHAR) {
 				throw InvalidInputException("lance.uri must be a non-null VARCHAR");
 			}
-			lance.uri = ParseNonBlankString(child, "lance.uri");
+			patch.uri = ParseNonBlankString(child, "lance.uri");
 		} else if (key == "max_steps_per_segment") {
 			if (child.IsNull()) {
 				throw InvalidInputException("lance.max_steps_per_segment must not be NULL");
@@ -115,30 +158,29 @@ LanceSinkConfig ParseLanceStruct(const Value &val) {
 			if (parsed <= 0) {
 				throw InvalidInputException("lance.max_steps_per_segment must be > 0");
 			}
-			lance.max_steps_per_segment = parsed;
+			patch.max_steps_per_segment = parsed;
 		} else if (key == "compact_min_fragments") {
-			if (!child.IsNull()) {
+			if (child.IsNull()) {
+				patch.compact_min_fragments = std::optional<int32_t>(std::nullopt);
+			} else {
 				const auto parsed = IntegerValue::Get(child.DefaultCastAs(LogicalType::INTEGER));
 				if (parsed < 2) {
 					throw InvalidInputException("lance.compact_min_fragments must be >= 2");
 				}
-				lance.compact_min_fragments = parsed;
+				patch.compact_min_fragments = std::optional<int32_t>(parsed);
 			}
 		} else {
 			throw InvalidInputException(
 			    "Unknown field '%s' in lance struct (expected uri, max_steps_per_segment, compact_min_fragments)", key);
 		}
 	}
-	if (lance.uri.empty()) {
-		throw InvalidInputException("lance struct requires a non-empty 'uri' field");
-	}
-	return lance;
+	return patch;
 }
 
 void DefineSubscriptionColumns(vector<LogicalType> &types, vector<Identifier> &names) {
 	types = {LogicalType::VARCHAR, SourceStructType(),  LanceStructType(),
-	         LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::BOOLEAN};
-	names = {"name", "source", "lance", "user_id", "poll_interval_ms", "enabled"};
+	         LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::TIMESTAMP_TZ, LogicalType::TIMESTAMP_TZ};
+	names = {"name", "source", "lance", "user_id", "poll_interval_ms", "created_at", "updated_at"};
 }
 
 void WriteSubscriptionRow(DataChunk &output, idx_t row_idx, const TraceSubscriptionConfig &sub) {
@@ -147,7 +189,47 @@ void WriteSubscriptionRow(DataChunk &output, idx_t row_idx, const TraceSubscript
 	output.SetValue(2, row_idx, ToLanceStructValue(sub.lance));
 	output.SetValue(3, row_idx, NullableVarchar(sub.user_id));
 	output.SetValue(4, row_idx, Value::BIGINT(sub.poll_interval_ms));
-	output.SetValue(5, row_idx, Value::BOOLEAN(sub.enabled));
+	output.SetValue(5, row_idx, sub.created_at);
+	output.SetValue(6, row_idx, sub.updated_at);
+}
+
+vector<TraceSubscriptionConfig> LoadSubscriptionsOnConnection(Connection &conn, const Identifier &state_catalog,
+                                                              const string &name_filter) {
+	auto stmt = conn.Prepare(RenderCatalogSql(AGENT_TRACE_SQL_LIST_SUBSCRIPTIONS, state_catalog));
+	if (stmt->HasError()) {
+		stmt->GetErrorObject().Throw();
+	}
+	vector<Value> params {NullableVarchar(name_filter)};
+	auto res = stmt->Execute(params);
+	if (res->HasError()) {
+		res->ThrowError();
+	}
+
+	vector<TraceSubscriptionConfig> rows;
+	while (auto chunk = res->Fetch()) {
+		for (idx_t row = 0; row < chunk->size(); row++) {
+			TraceSubscriptionConfig sub;
+			sub.name = StringValue::Get(chunk->GetValue(0, row));
+
+			const auto source_val = chunk->GetValue(1, row);
+			const auto &source_children = StructValue::GetChildren(source_val);
+			sub.source.root_dir = ExtractOptString(source_children[0]);
+			sub.source.harness = ExtractOptString(source_children[1]);
+
+			const auto lance_val = chunk->GetValue(2, row);
+			const auto &lance_children = StructValue::GetChildren(lance_val);
+			sub.lance.uri = StringValue::Get(lance_children[0]);
+			sub.lance.max_steps_per_segment = IntegerValue::Get(lance_children[1]);
+			sub.lance.compact_min_fragments = ExtractOptInt32(lance_children[2]);
+
+			sub.user_id = ExtractOptString(chunk->GetValue(3, row));
+			sub.poll_interval_ms = BigIntValue::Get(chunk->GetValue(4, row));
+			sub.created_at = chunk->GetValue(5, row);
+			sub.updated_at = chunk->GetValue(6, row);
+			rows.push_back(std::move(sub));
+		}
+	}
+	return rows;
 }
 
 int64_t ExecuteDeleteCount(Connection &conn, std::string_view sql_template, const Identifier &catalog,
@@ -192,9 +274,9 @@ unique_ptr<FunctionData> BindSubscribe(ClientContext &context, TableFunctionBind
 		} else if (param_name == "name") {
 			data->config.name = ParseNonBlankString(val, "name");
 		} else if (param_name == "source") {
-			data->config.source = ParseSourceStruct(val);
+			ParseSourcePatch(val, true).ApplyTo(data->config.source);
 		} else if (param_name == "lance") {
-			data->config.lance = ParseLanceStruct(val);
+			ParseLancePatch(val).ApplyTo(data->config.lance);
 		} else if (param_name == "user_id") {
 			data->config.user_id = ParseOptionalNonBlankString(val, "user_id");
 		} else if (param_name == "poll_interval_ms") {
@@ -205,11 +287,6 @@ unique_ptr<FunctionData> BindSubscribe(ClientContext &context, TableFunctionBind
 			if (data->config.poll_interval_ms < 100) {
 				throw InvalidInputException("poll_interval_ms must be >= 100");
 			}
-		} else if (param_name == "enabled") {
-			if (val.IsNull()) {
-				throw InvalidInputException("enabled must not be NULL");
-			}
-			data->config.enabled = BooleanValue::Get(val);
 		}
 	}
 
@@ -258,7 +335,6 @@ void SubscribeFunction(ClientContext &context, TableFunctionInput &input, DataCh
 		    ToLanceStructValue(cfg.lance),
 		    NullableVarchar(cfg.user_id),
 		    Value::BIGINT(cfg.poll_interval_ms),
-		    Value::BOOLEAN(cfg.enabled),
 		};
 		auto res = stmt->Execute(params);
 		if (res->HasError()) {
@@ -272,6 +348,127 @@ void SubscribeFunction(ClientContext &context, TableFunctionInput &input, DataCh
 		throw InternalException("Failed to reload subscription '%s' after upsert", cfg.name);
 	}
 	WriteSubscriptionRow(output, 0, rows[0]);
+	output.SetCardinality(1);
+	state.done = true;
+}
+
+// --- agent_trace_update_subscription ---
+
+struct UpdateSubscriptionBindData : public TableFunctionData {
+	Identifier state_catalog;
+	string name;
+	SourcePatch source_patch;
+	LancePatch lance_patch;
+	std::optional<string> user_id_patch;
+	std::optional<int64_t> poll_interval_ms_patch;
+};
+
+struct UpdateSubscriptionState : public GlobalTableFunctionState {
+	bool done = false;
+};
+
+unique_ptr<FunctionData> BindUpdateSubscription(ClientContext &context, TableFunctionBindInput &input,
+                                                vector<LogicalType> &types, vector<Identifier> &names) {
+	auto data = make_uniq<UpdateSubscriptionBindData>();
+	for (const auto &parameter : input.named_parameters) {
+		const auto &param_name = parameter.first.GetIdentifierName();
+		const auto &val = parameter.second;
+		if (param_name == "state_catalog") {
+			data->state_catalog = Identifier(ParseNonBlankString(val, "state_catalog"));
+		} else if (param_name == "name") {
+			data->name = ParseNonBlankString(val, "name");
+		} else if (param_name == "source") {
+			data->source_patch = ParseSourcePatch(val, false);
+		} else if (param_name == "lance") {
+			data->lance_patch = ParseLancePatch(val);
+		} else if (param_name == "user_id") {
+			data->user_id_patch = ParseOptionalNonBlankString(val, "user_id");
+		} else if (param_name == "poll_interval_ms") {
+			if (val.IsNull()) {
+				throw InvalidInputException("poll_interval_ms must not be NULL");
+			}
+			const auto parsed = BigIntValue::Get(val);
+			if (parsed < 100) {
+				throw InvalidInputException("poll_interval_ms must be >= 100");
+			}
+			data->poll_interval_ms_patch = parsed;
+		}
+	}
+
+	if (data->name.empty()) {
+		throw InvalidInputException("agent_trace_update_subscription requires a non-empty 'name' parameter");
+	}
+	if (data->source_patch.Empty() && data->lance_patch.Empty() && !data->user_id_patch.has_value() &&
+	    !data->poll_interval_ms_patch.has_value()) {
+		throw InvalidInputException("agent_trace_update_subscription requires at least one field to update");
+	}
+	if (data->state_catalog.empty()) {
+		data->state_catalog = DatabaseManager::GetDefaultDatabase(context);
+	}
+
+	DefineSubscriptionColumns(types, names);
+	return std::move(data);
+}
+
+unique_ptr<GlobalTableFunctionState> InitUpdateSubscription(ClientContext &, TableFunctionInitInput &) {
+	return make_uniq<UpdateSubscriptionState>();
+}
+
+void UpdateSubscriptionFunction(ClientContext &context, TableFunctionInput &input, DataChunk &output) {
+	auto &state = input.global_state->Cast<UpdateSubscriptionState>();
+	if (state.done) {
+		output.SetCardinality(0);
+		return;
+	}
+	if (!context.transaction.IsAutoCommit()) {
+		throw InvalidInputException("agent_trace_update_subscription cannot run inside an explicit transaction");
+	}
+
+	const auto &bind_data = input.bind_data->Cast<UpdateSubscriptionBindData>();
+	TraceSubscriptionConfig updated;
+	{
+		auto conn = Connection::CreateInternal(context);
+		ScopedTransaction tx(conn);
+		auto existing = LoadSubscriptionsOnConnection(conn, bind_data.state_catalog, bind_data.name);
+		if (existing.empty()) {
+			throw InvalidInputException("Subscription '%s' does not exist", bind_data.name);
+		}
+
+		auto cfg = std::move(existing[0]);
+		bind_data.source_patch.ApplyTo(cfg.source);
+		bind_data.lance_patch.ApplyTo(cfg.lance);
+		if (bind_data.user_id_patch.has_value()) {
+			cfg.user_id = *bind_data.user_id_patch;
+		}
+		if (bind_data.poll_interval_ms_patch.has_value()) {
+			cfg.poll_interval_ms = *bind_data.poll_interval_ms_patch;
+		}
+
+		auto stmt = conn.Prepare(RenderCatalogSql(AGENT_TRACE_SQL_UPDATE_SUBSCRIPTION, bind_data.state_catalog));
+		if (stmt->HasError()) {
+			stmt->GetErrorObject().Throw();
+		}
+		vector<Value> params {
+		    Value(cfg.name),
+		    ToSourceStructValue(cfg.source),
+		    ToLanceStructValue(cfg.lance),
+		    NullableVarchar(cfg.user_id),
+		    Value::BIGINT(cfg.poll_interval_ms),
+		};
+		auto res = stmt->Execute(params);
+		if (res->HasError()) {
+			res->ThrowError();
+		}
+
+		auto reloaded = LoadSubscriptionsOnConnection(conn, bind_data.state_catalog, bind_data.name);
+		if (reloaded.size() != 1) {
+			throw InternalException("Failed to reload subscription '%s' after update", bind_data.name);
+		}
+		updated = std::move(reloaded[0]);
+		tx.Commit();
+	}
+
+	WriteSubscriptionRow(output, 0, updated);
 	output.SetCardinality(1);
 	state.done = true;
 }
@@ -408,40 +605,7 @@ void ListSubscriptionsFunction(ClientContext &context, TableFunctionInput &input
 vector<TraceSubscriptionConfig> LoadSubscriptions(ClientContext &context, const Identifier &state_catalog,
                                                   const string &name_filter) {
 	auto conn = Connection::CreateInternal(context);
-	auto stmt = conn.Prepare(RenderCatalogSql(AGENT_TRACE_SQL_LIST_SUBSCRIPTIONS, state_catalog));
-	if (stmt->HasError()) {
-		stmt->GetErrorObject().Throw();
-	}
-	vector<Value> params {NullableVarchar(name_filter)};
-	auto res = stmt->Execute(params);
-	if (res->HasError()) {
-		res->ThrowError();
-	}
-
-	vector<TraceSubscriptionConfig> rows;
-	while (auto chunk = res->Fetch()) {
-		for (idx_t row = 0; row < chunk->size(); row++) {
-			TraceSubscriptionConfig sub;
-			sub.name = StringValue::Get(chunk->GetValue(0, row));
-
-			const auto source_val = chunk->GetValue(1, row);
-			const auto &source_children = StructValue::GetChildren(source_val);
-			sub.source.root_dir = ExtractOptString(source_children[0]);
-			sub.source.harness = ExtractOptString(source_children[1]);
-
-			const auto lance_val = chunk->GetValue(2, row);
-			const auto &lance_children = StructValue::GetChildren(lance_val);
-			sub.lance.uri = StringValue::Get(lance_children[0]);
-			sub.lance.max_steps_per_segment = IntegerValue::Get(lance_children[1]);
-			sub.lance.compact_min_fragments = ExtractOptInt32(lance_children[2]);
-
-			sub.user_id = ExtractOptString(chunk->GetValue(3, row));
-			sub.poll_interval_ms = BigIntValue::Get(chunk->GetValue(4, row));
-			sub.enabled = BooleanValue::Get(chunk->GetValue(5, row));
-			rows.push_back(std::move(sub));
-		}
-	}
-	return rows;
+	return LoadSubscriptionsOnConnection(conn, state_catalog, name_filter);
 }
 
 void RegisterTraceSubscriptions(ExtensionLoader &loader) {
@@ -453,9 +617,20 @@ void RegisterTraceSubscriptions(ExtensionLoader &loader) {
 		options.Add("lance", LogicalType::ANY);
 		options.Add("user_id", LogicalType::VARCHAR);
 		options.Add("poll_interval_ms", LogicalType::BIGINT);
-		options.Add("enabled", LogicalType::BOOLEAN);
 	});
 	loader.RegisterFunction(subscribe);
+
+	TableFunction update_sub("agent_trace_update_subscription", {}, UpdateSubscriptionFunction, BindUpdateSubscription,
+	                         InitUpdateSubscription);
+	update_sub.GetSignature().WithTypedKwargs("options", [](TypedKwargs &options) {
+		options.Add("state_catalog", LogicalType::VARCHAR);
+		options.Add("name", LogicalType::VARCHAR);
+		options.Add("source", LogicalType::ANY);
+		options.Add("lance", LogicalType::ANY);
+		options.Add("user_id", LogicalType::VARCHAR);
+		options.Add("poll_interval_ms", LogicalType::BIGINT);
+	});
+	loader.RegisterFunction(update_sub);
 
 	TableFunction unsubscribe("agent_trace_unsubscribe", {}, UnsubscribeFunction, BindUnsubscribe, InitUnsubscribe);
 	unsubscribe.GetSignature().WithTypedKwargs("options", [](TypedKwargs &options) {

@@ -1,5 +1,5 @@
 # name: test/sql/trace_subscriptions.test
-# description: Test multi-subscription CRUD with STRUCT configs, auto-migration, validation, and watermark isolation
+# description: Test multi-subscription CRUD with STRUCT configs, partial update, auto-migration, validation, and watermark isolation
 # group: [sql]
 
 require agent_trace
@@ -8,8 +8,9 @@ statement ok
 ATTACH ':memory:' AS sub_state;
 
 # First subscribe auto-migrates sync_state schema with zero prior ceremony
-query TTTTIIIT
-SELECT name, source.harness, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments, enabled
+query TTTTIIITT
+SELECT name, source.harness, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments,
+       created_at IS NOT NULL, updated_at >= created_at
 FROM agent_trace_subscribe(
     state_catalog := 'sub_state',
     name := 'local_all',
@@ -18,11 +19,11 @@ FROM agent_trace_subscribe(
     user_id := 'alice'
 );
 ----
-local_all	NULL	{TEST_DIR}/all.lance	alice	300000	100	4	true
+local_all	NULL	{TEST_DIR}/all.lance	alice	300000	100	4	true	true
 
 # Register a second concurrent subscription with a scalar harness filter and distinct destination
-query TTTTIIIT
-SELECT name, source.harness, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments, enabled
+query TTTTIII
+SELECT name, source.harness, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments
 FROM agent_trace_subscribe(
     state_catalog := 'sub_state',
     name := 'team_codex',
@@ -31,20 +32,31 @@ FROM agent_trace_subscribe(
     poll_interval_ms := 2000
 );
 ----
-team_codex	codex	s3://team-bucket/codex.lance	NULL	2000	50	NULL	true
+team_codex	codex	s3://team-bucket/codex.lance	NULL	2000	50	NULL
 
-# Upsert existing subscription updates config in place without duplicating rows
-query TTII
-SELECT name, source.harness, poll_interval_ms, lance.compact_min_fragments
-FROM agent_trace_subscribe(
+# Partial update via agent_trace_update_subscription preserves untouched fields in source/lance
+query TTTTIII
+SELECT name, source.root_dir, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments
+FROM agent_trace_update_subscription(
     state_catalog := 'sub_state',
     name := 'local_all',
-    source := {'root_dir': 'test/data/traces'},
-    lance := {'uri': '{TEST_DIR}/all.lance', 'compact_min_fragments': 8},
+    lance := {'compact_min_fragments': 8},
     poll_interval_ms := 1000
 );
 ----
-local_all	NULL	1000	8
+local_all	test/data/traces	{TEST_DIR}/all.lance	alice	1000	100	8
+
+# Partial update can clear nullable fields to NULL without clobbering sibling struct keys
+query TTTTIII
+SELECT name, source.root_dir, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments
+FROM agent_trace_update_subscription(
+    state_catalog := 'sub_state',
+    name := 'local_all',
+    lance := {'compact_min_fragments': NULL},
+    user_id := NULL
+);
+----
+local_all	test/data/traces	{TEST_DIR}/all.lance	NULL	1000	100	NULL
 
 # List all subscriptions ordered by name
 query TTTI
@@ -137,5 +149,15 @@ Invalid Input Error
 
 statement error
 SELECT * FROM agent_trace_subscribe(state_catalog := 'sub_state', name := 'bad', source := {'bad_key': 'x'}, lance := {'uri': '/tmp/a.lance'});
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_update_subscription(state_catalog := 'sub_state', name := 'nonexistent', poll_interval_ms := 5000);
+----
+Invalid Input Error
+
+statement error
+SELECT * FROM agent_trace_update_subscription(state_catalog := 'sub_state', name := 'local_all');
 ----
 Invalid Input Error

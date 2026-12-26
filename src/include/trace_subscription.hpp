@@ -2,6 +2,7 @@
 
 #include "duckdb/common/identifier.hpp"
 #include "duckdb/common/types.hpp"
+#include "duckdb/common/types/value.hpp"
 #include "duckdb/common/vector.hpp"
 
 #include <cstdint>
@@ -33,7 +34,8 @@ struct TraceSubscriptionConfig {
 	LanceSinkConfig lance;
 	string user_id;
 	int64_t poll_interval_ms = 300000;
-	bool enabled = true;
+	Value created_at = Value(LogicalType::TIMESTAMP_TZ);
+	Value updated_at = Value(LogicalType::TIMESTAMP_TZ);
 };
 
 // Loads persisted subscriptions from `<state_catalog>.agent_trace_state.subscriptions`.
@@ -41,7 +43,8 @@ struct TraceSubscriptionConfig {
 vector<TraceSubscriptionConfig> LoadSubscriptions(ClientContext &context, const Identifier &state_catalog,
                                                   const string &name_filter = "");
 
-// Registers `agent_trace_subscribe`, `agent_trace_unsubscribe`, and `agent_trace_subscriptions`.
+// Registers `agent_trace_subscribe`, `agent_trace_update_subscription`,
+// `agent_trace_unsubscribe`, and `agent_trace_subscriptions`.
 void RegisterTraceSubscriptions(ExtensionLoader &loader);
 
 } // namespace duckdb
