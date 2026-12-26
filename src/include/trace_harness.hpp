@@ -1,0 +1,37 @@
+#pragma once
+
+#include "duckdb/common/types.hpp"
+#include "duckdb/common/vector.hpp"
+
+namespace duckdb {
+
+class FileSystem;
+
+struct DiscoveredTraceStream {
+	string file_key;
+	string harness;
+	string session_id;
+	string path;
+	int64_t size_bytes = 0;
+	int64_t mtime_ns = 0;
+};
+
+class TraceHarness {
+public:
+	virtual ~TraceHarness() = default;
+
+	//! Stable harness identifier (e.g. "codex", "claude-code", "antigravity", "cursor").
+	virtual string Name() const = 0;
+
+	//! Default trace root under a user home directory, or empty if no built-in default path exists.
+	virtual string DefaultRoot(FileSystem &fs, const string &home_dir) const {
+		return "";
+	}
+
+	//! Discover trace streams under an existing root directory.
+	//! `default_layout` is true when scanning the harness's built-in home subdirectory.
+	virtual void Discover(FileSystem &fs, const string &root_dir, bool default_layout,
+	                      vector<DiscoveredTraceStream> &out) const = 0;
+};
+
+} // namespace duckdb

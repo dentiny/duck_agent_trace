@@ -96,10 +96,22 @@ file(
   "${catalog_migration_entries}\n"
   "} // namespace duckdb\n")
 
-include_directories(${CMAKE_CURRENT_BINARY_DIR} src/include
-                    ${DUCKDB_EXTENSION_DUCK_SCHEMA_INCLUDE_PATH})
+include_directories(
+  ${CMAKE_CURRENT_BINARY_DIR} src src/include
+  ${DUCKDB_EXTENSION_DUCK_SCHEMA_INCLUDE_PATH})
 
-set(EXTENSION_SOURCES src/agent_trace_extension.cpp src/schema_migration.cpp)
+set(EXTENSION_SOURCES
+    src/agent_trace_extension.cpp
+    src/harness/antigravity_harness.cpp
+    src/harness/claude_code_harness.cpp
+    src/harness/codex_harness.cpp
+    src/harness/cursor_harness.cpp
+    src/harness/generic_jsonl_harness.cpp
+    src/harness/jsonl_trace_harness.cpp
+    src/schema_migration.cpp
+    src/trace_discovery.cpp
+    src/trace_harness_factory.cpp
+    src/trace_utils.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
