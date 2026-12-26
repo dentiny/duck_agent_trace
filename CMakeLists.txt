@@ -189,23 +189,19 @@ file(
   "} // namespace duckdb\n")
 
 include_directories(
-  ${CMAKE_CURRENT_BINARY_DIR} src src/include
+  ${CMAKE_CURRENT_BINARY_DIR}
+  src
+  src/include
   "${AGENT_TRACE_RUST_DIR}/include"
-  ${CMAKE_SOURCE_DIR}/third_party/mbedtls/include
   ${DUCKDB_EXTENSION_DUCK_SCHEMA_INCLUDE_PATH})
 
 set(EXTENSION_SOURCES
     src/agent_trace_extension.cpp
-    src/harness/antigravity_harness.cpp
-    src/harness/claude_code_harness.cpp
-    src/harness/codex_harness.cpp
-    src/harness/cursor_harness.cpp
-    src/harness/generic_jsonl_harness.cpp
-    src/harness/jsonl_trace_harness.cpp
+    src/rust_ffi.cpp
     src/schema_migration.cpp
     src/trace_delta_reader.cpp
     src/trace_discovery.cpp
-    src/trace_harness_factory.cpp
+    src/trace_normalizer.cpp
     src/trace_utils.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
@@ -213,7 +209,7 @@ build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
 
 foreach(target ${EXTENSION_NAME} ${LOADABLE_EXTENSION_NAME})
   add_dependencies(${target} agent_trace_ffi_build)
-  target_link_libraries(${target} duck_schema_extension duckdb_mbedtls
+  target_link_libraries(${target} duck_schema_extension
                         "${AGENT_TRACE_RUST_LIB}" ${AGENT_TRACE_RUST_SYS_LIBS})
 endforeach()
 
