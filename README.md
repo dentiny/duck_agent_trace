@@ -104,17 +104,21 @@ Subscriptions are reloaded dynamically on every wake cycle so `subscribe` / `upd
 | `agent_trace_stop` | _(none)_ | `was_running, state_catalog, cycles_completed, total_segments_written, total_errors` |
 | `agent_trace_status` | _(none)_ | `running, state_catalog, subscription, cycles_completed, total_lines_read, total_steps_normalized, total_segments_written, error_count, last_sync_at, last_lance_version, last_error` |
 
-### Built-in Web UI (Harbor Trajectory Viewer + Lance Data Viewer)
+### Built-in Web UI (Harbor Trajectory Viewer + Lance Storage Viewer)
 
 Serves a self-contained dual-tab web UI over HTTP on the shared Rust Tokio runtime (zero external assets, strict CSP):
-- **Trajectory Viewer**: Session sidebar with search & harness filters, KPI summary strip, step jump bar, role-colored ATIF-v1.8 stitched timeline (collapsible thinking, tool calls & observations, Markdown rendering, raw segment JSON), and optional live auto-refresh.
-- **Lance Data Viewer**: Version history & time-travel checkout, Arrow schema inspector, fragment/data-file storage breakdown, paginated data rows, and an interactive JSON tree/Markdown cell inspector.
+- **Trajectories (Harbor Viewer)**: Two-level Harbor workflow — a searchable/filterable **Sessions** catalog with 5-column KPI metrics, drilling down into a stitched **ATIF-v1.8 Trajectory Viewer** with `Previous`/`Next` session navigation, mouse-wheel horizontal step jump strip, role-colored step cards, collapsed single-line previews for reasoning/tool calls/observations, 5-line system prompt toggle, raw segment JSON, and optional 5s auto-refresh.
+- **Lance Storage**: Version history & time-travel snapshots, Arrow schema inspector, fragment/data-file storage breakdown, paginated rows, and a cell inspector that auto-detects ATIF trajectory cells (with `Trajectory`, `JSON` tree, `Markdown`, and `Raw` views).
 
 | Function | Parameters | Returns |
 | --- | --- | --- |
 | `agent_trace_ui_start` | `state_catalog` (default: current DB), `subscription` (optional filter), `lance_uri` (optional standalone Lance dataset URI — mutually exclusive with `subscription`), `host` (default `'127.0.0.1'`), `port` (default `4215`, `0` for ephemeral port) | `running, url, host, port, dataset_count, started_at` |
 | `agent_trace_ui_stop` | _(none)_ | `was_running, url` |
 | `agent_trace_ui_status` | _(none)_ | `running, url, host, port, dataset_count, started_at` |
+
+![Harbor Sessions Catalog](docs/images/ui-harbor-sessions.png)
+![Harbor ATIF Trajectory Viewer](docs/images/ui-harbor-trajectory.png)
+![Lance Storage Viewer](docs/images/ui-lance-storage.png)
 
 ### Schema Migrations
 
