@@ -8,6 +8,8 @@ class JsonlTraceHarness : public TraceHarness {
 public:
 	void Discover(FileSystem &fs, const string &root_dir, bool default_layout,
 	              vector<DiscoveredTraceStream> &out) const override;
+	void ReadDelta(FileSystem &fs, const DiscoveredTraceStream &stream, const FileWatermarkState *existing,
+	               TraceDeltaBatch &batch) const override;
 
 protected:
 	//! Return true if this directory is handled as a stream itself (skipping recursion into it).

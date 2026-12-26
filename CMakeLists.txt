@@ -96,8 +96,49 @@ file(
   "${catalog_migration_entries}\n"
   "} // namespace duckdb\n")
 
+# Embed standalone SQL query templates from sql/*.sql.
+set(EMBEDDED_QUERIES_HEADER
+    "${CMAKE_CURRENT_BINARY_DIR}/agent_trace_embedded_queries.hpp")
+
+file(GLOB query_sql_files CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/sql/*.sql")
+list(SORT query_sql_files)
+set_property(
+  DIRECTORY
+  APPEND
+  PROPERTY CMAKE_CONFIGURE_DEPENDS ${query_sql_files})
+
+set(query_entries "")
+foreach(sql_file IN LISTS query_sql_files)
+  get_filename_component(filename "${sql_file}" NAME)
+  if(NOT filename MATCHES "^([a-z0-9_]+)\\.sql$")
+    message(FATAL_ERROR "Unexpected SQL query filename: ${filename}")
+  endif()
+  string(TOUPPER "${CMAKE_MATCH_1}" const_suffix)
+  file(READ "${sql_file}" query_sql)
+  if(query_sql MATCHES "\\)agent_trace_sql\"")
+    message(
+      FATAL_ERROR
+        "Query SQL contains C++ raw-string delimiter: sql/${filename}")
+  endif()
+  string(
+    APPEND
+    query_entries
+    "inline constexpr std::string_view AGENT_TRACE_SQL_${const_suffix} =\n"
+    "    R\"agent_trace_sql(${query_sql})agent_trace_sql\";\n\n")
+endforeach()
+
+file(
+  WRITE "${EMBEDDED_QUERIES_HEADER}"
+  "#pragma once\n\n"
+  "#include <string_view>\n\n"
+  "namespace duckdb {\n\n"
+  "${query_entries}"
+  "} // namespace duckdb\n")
+
 include_directories(
   ${CMAKE_CURRENT_BINARY_DIR} src src/include
+  ${CMAKE_SOURCE_DIR}/third_party/mbedtls/include
   ${DUCKDB_EXTENSION_DUCK_SCHEMA_INCLUDE_PATH})
 
 set(EXTENSION_SOURCES
@@ -109,6 +150,7 @@ set(EXTENSION_SOURCES
     src/harness/generic_jsonl_harness.cpp
     src/harness/jsonl_trace_harness.cpp
     src/schema_migration.cpp
+    src/trace_delta_reader.cpp
     src/trace_discovery.cpp
     src/trace_harness_factory.cpp
     src/trace_utils.cpp)
@@ -117,7 +159,7 @@ build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
 
 foreach(target ${EXTENSION_NAME} ${LOADABLE_EXTENSION_NAME})
-  target_link_libraries(${target} duck_schema_extension)
+  target_link_libraries(${target} duck_schema_extension duckdb_mbedtls)
 endforeach()
 
 install(
