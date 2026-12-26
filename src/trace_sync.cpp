@@ -123,8 +123,8 @@ unique_ptr<FunctionData> BindSyncOnce(ClientContext &context, TableFunctionBindI
 		data->state_catalog = DatabaseManager::GetDefaultDatabase(context);
 	}
 
-	types = {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::BIGINT,  LogicalType::BIGINT,
-	         LogicalType::BIGINT,  LogicalType::BIGINT,  LogicalType::BIGINT,  LogicalType::BOOLEAN};
+	types = {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::BIGINT,
+	         LogicalType::BIGINT,  LogicalType::BIGINT,  LogicalType::BIGINT, LogicalType::BOOLEAN};
 	names = {"subscription",    "lance_uri",        "lines_read",    "steps_normalized",
 	         "malformed_lines", "segments_written", "lance_version", "compacted"};
 	return std::move(data);
@@ -273,8 +273,9 @@ TraceSyncOutcome SyncSubscriptionOnce(ClientContext &context, const Identifier &
 	const auto storage_opts = ResolveLanceStorageOptions(context, resolved_uri);
 	const auto ffi_kvs = ToFfiKVs(storage_opts);
 	const std::optional<uint64_t> min_frags =
-	    sub.lance.compact_min_fragments ? std::optional<uint64_t>(static_cast<uint64_t>(*sub.lance.compact_min_fragments))
-	                                    : std::nullopt;
+	    sub.lance.compact_min_fragments
+	        ? std::optional<uint64_t>(static_cast<uint64_t>(*sub.lance.compact_min_fragments))
+	        : std::nullopt;
 
 	const AgentTraceSyncLanceRequest req {
 	    ToFfiStr(expanded_root),

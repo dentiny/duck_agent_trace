@@ -91,16 +91,16 @@ unique_ptr<GlobalTableFunctionState> InitMigrateSchema(ClientContext &, TableFun
 void MigrateSchemaFunction(ClientContext &context, TableFunctionInput &input, DataChunk &output) {
 	auto &state = input.global_state->Cast<MigrateSchemaState>();
 	if (state.done) {
-		output.SetCardinality(0);
+		output.CheckCardinality(0);
 		return;
 	}
 	const auto &bind_data = input.bind_data->Cast<MigrateSchemaBindData>();
 	const auto version = MigrateAgentTraceSchema(context, bind_data.catalog, bind_data.scope);
 	const auto migration_set = GetMigrationSet(bind_data.scope);
-	output.SetValue(0, 0, Value(bind_data.catalog.GetIdentifierName()));
-	output.SetValue(1, 0, Value(migration_set.scope_name));
-	output.SetValue(2, 0, Value::BIGINT(version));
-	output.SetCardinality(1);
+	output.data[0].Append(Value(bind_data.catalog.GetIdentifierName()));
+	output.data[1].Append(Value(migration_set.scope_name));
+	output.data[2].Append(Value::BIGINT(version));
+	output.CheckCardinality(1);
 	state.done = true;
 }
 
