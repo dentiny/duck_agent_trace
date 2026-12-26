@@ -1,0 +1,27 @@
+# name: test/sql/trace_discovery.test
+# description: test TraceHarness interface and multi-harness trace discovery
+# group: [sql]
+
+require agent_trace
+
+# Discover streams across built-in harnesses (codex, claude-code, cursor, antigravity)
+query TTII
+SELECT harness, session_id, size_bytes > 0, length(prefix_4k_sha256)
+FROM discover_agent_trace_files(root := 'test/data/traces')
+ORDER BY harness, session_id;
+----
+antigravity	sess-ag-1	true	64
+claude-code	sess-claude-1	true	64
+codex	01a295a5-113b-7663-8592-11d9a028de20	true	64
+cursor	sess-cursor-1	true	64
+
+# Discover custom harness under an explicit root
+statement ok
+COPY (SELECT '{"n":1}') TO '{TEST_DIR}/custom-1.jsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
+
+query TT
+SELECT harness, session_id
+FROM discover_agent_trace_files(root := '{TEST_DIR}', harness := 'grok-bot')
+WHERE session_id = 'custom-1';
+----
+grok-bot	custom-1
