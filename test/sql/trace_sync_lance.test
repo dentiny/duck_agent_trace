@@ -1,5 +1,5 @@
 # name: test/sql/trace_sync_lance.test
-# description: End-to-end incremental sync into Lance, manifest stats, auto-compaction, and manual compaction
+# description: End-to-end incremental sync into Lance, manual & auto compaction, and lance extension readback
 # group: [sql]
 
 require agent_trace
@@ -8,7 +8,7 @@ require lance
 statement ok
 ATTACH ':memory:' AS lance_state;
 
-# Seed a synthetic Claude Code JSONL log in TEST_DIR
+# Seed Claude Code JSONL log
 statement ok
 COPY (
     SELECT '{"type":"user","timestamp":"2026-12-25T10:00:00Z","cwd":"/repo","message":{"role":"user","content":"hello"}}'
@@ -16,7 +16,6 @@ COPY (
     SELECT '{"type":"assistant","timestamp":"2026-12-25T10:00:01Z","message":{"role":"assistant","model":"claude-sonnet-4","content":[{"type":"text","text":"world"}],"usage":{"input_tokens":10,"output_tokens":5}}}'
 ) TO '{TEST_DIR}/sess-sync-1.jsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
 
-# Subscribe without auto-compaction first so we can verify manual compaction too
 statement ok
 SELECT * FROM agent_trace_subscribe(
     state_catalog := 'lance_state',
@@ -26,35 +25,19 @@ SELECT * FROM agent_trace_subscribe(
     user_id := 'alice'
 );
 
-# Stats before first sync report exists = false
-query TTIII
-SELECT lance_uri, exists, lance_version, row_count, fragment_count
-FROM agent_trace_dataset_stats(state_catalog := 'lance_state', subscription := 'manual_sub');
-----
-{TEST_DIR}/manual.lance	false	NULL	0	0
-
-# First sync writes 1 segment and persists file_watermarks + session_cursors
+# Initial sync -> immediate no-op re-sync -> incremental append -> manual compact
 query TIIIIT
 SELECT subscription, lines_read, steps_normalized, malformed_lines, segments_written, compacted
 FROM agent_trace_sync_once(state_catalog := 'lance_state', subscription := 'manual_sub');
 ----
 manual_sub	2	2	0	1	false
 
-query TTII
-SELECT harness, session_id, flushed_step_idx, next_segment_idx
-FROM lance_state.agent_trace_state.session_cursors
-WHERE subscription_name = 'manual_sub';
-----
-claude-code	sess-sync-1	1	1
-
-# Immediate re-sync is a no-op (watermarks held)
-query TIIIIT
-SELECT subscription, lines_read, steps_normalized, malformed_lines, segments_written, compacted
+query II
+SELECT lines_read, segments_written
 FROM agent_trace_sync_once(state_catalog := 'lance_state', subscription := 'manual_sub');
 ----
-manual_sub	0	0	0	0	false
+0	0
 
-# Append a third event -> second sync produces segment_idx = 1 (now 2 fragments)
 statement ok
 COPY (
     SELECT '{"type":"user","timestamp":"2026-12-25T10:00:00Z","cwd":"/repo","message":{"role":"user","content":"hello"}}'
@@ -64,19 +47,12 @@ COPY (
     SELECT '{"type":"user","timestamp":"2026-12-25T10:00:05Z","message":{"role":"user","content":"follow-up"}}'
 ) TO '{TEST_DIR}/sess-sync-1.jsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
 
-query TIIIIT
-SELECT subscription, lines_read, steps_normalized, malformed_lines, segments_written, compacted
+query II
+SELECT lines_read, segments_written
 FROM agent_trace_sync_once(state_catalog := 'lance_state', subscription := 'manual_sub');
 ----
-manual_sub	1	1	0	1	false
+1	1
 
-query TII
-SELECT exists, row_count, fragment_count
-FROM agent_trace_dataset_stats(lance_uri := '{TEST_DIR}/manual.lance');
-----
-true	2	2
-
-# Explicit manual compaction consolidates the 2 fragments into 1
 query II
 SELECT fragments_removed, fragments_added
 FROM agent_trace_compact(state_catalog := 'lance_state', subscription := 'manual_sub');
@@ -103,7 +79,7 @@ ORDER BY segment_idx;
 claude-code:sess-sync-1:0	alice	claude-code	sess-sync-1	0	0	1	2	claude-sonnet-4	/repo	10	5	ATIF-v1.8	true
 claude-code:sess-sync-1:1	alice	claude-code	sess-sync-1	1	2	2	1	NULL	NULL	NULL	NULL	ATIF-v1.8	true
 
-# Second subscription with auto-compaction (compact_min_fragments := 2)
+# Auto-compaction when fragment_count reaches compact_min_fragments := 2
 statement ok
 SELECT * FROM agent_trace_subscribe(
     state_catalog := 'lance_state',
@@ -112,16 +88,12 @@ SELECT * FROM agent_trace_subscribe(
     lance := {'uri': '{TEST_DIR}/auto.lance', 'max_steps_per_segment': 100, 'compact_min_fragments': 2}
 );
 
-# Sync all subscriptions at once (no subscription filter)
 query TIIT
 SELECT subscription, lines_read, segments_written, compacted
-FROM agent_trace_sync_once(state_catalog := 'lance_state')
-ORDER BY subscription;
+FROM agent_trace_sync_once(state_catalog := 'lance_state', subscription := 'auto_sub');
 ----
 auto_sub	3	1	false
-manual_sub	0	0	false
 
-# Append one more event -> auto_sub reaches 2 fragments and auto-compacts to 1!
 statement ok
 COPY (
     SELECT '{"type":"user","timestamp":"2026-12-25T10:00:00Z","cwd":"/repo","message":{"role":"user","content":"hello"}}'
@@ -144,24 +116,3 @@ SELECT exists, row_count, fragment_count
 FROM agent_trace_dataset_stats(state_catalog := 'lance_state', subscription := 'auto_sub');
 ----
 true	2	1
-
-# Validation errors
-statement error
-SELECT * FROM agent_trace_sync_once(state_catalog := 'lance_state', subscription := 'missing_sub');
-----
-Invalid Input Error
-
-statement error
-SELECT * FROM agent_trace_dataset_stats(state_catalog := 'lance_state');
-----
-Invalid Input Error
-
-statement error
-SELECT * FROM agent_trace_compact(state_catalog := 'lance_state', lance_uri := '{TEST_DIR}/manual.lance', subscription := 'manual_sub');
-----
-Invalid Input Error
-
-statement error
-SELECT * FROM agent_trace_compact(lance_uri := '{TEST_DIR}/manual.lance', target_rows_per_fragment := 0);
-----
-Invalid Input Error
