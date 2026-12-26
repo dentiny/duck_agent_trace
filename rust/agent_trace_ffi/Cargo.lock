@@ -21,9 +21,9 @@ dependencies = [
 
 [[package]]
 name = "agent-trace-core"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41b3b4e97461c34cf9f98d572be08f1242cf04751cb55653a8a7a6bfb0b0fb96"
+checksum = "87aa2a8ce21e356a2397800ac1596442cb543c5cbe6fcf5c95aecf4fec21e0ae"
 dependencies = [
  "serde",
  "serde_json",
@@ -49,9 +49,9 @@ dependencies = [
 
 [[package]]
 name = "agent-trace-tail"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad2508616b03d49803e4451c7d344b3be811473e98f13d853bda637bcf61e208"
+checksum = "3c395a96bd73e053bf5c75f356127404b1f6dbaff7ab7d144d0eb931f273584a"
 dependencies = [
  "serde",
  "sha2 0.10.9",
