@@ -7,7 +7,7 @@ require agent_trace
 # Discover streams across built-in harnesses (codex, claude-code, cursor, antigravity)
 query TTII
 SELECT harness, session_id, size_bytes > 0, length(prefix_4k_sha256)
-FROM discover_agent_trace_files(root := 'test/data/traces')
+FROM discover_agent_trace_files(root_dir := 'test/data/traces')
 ORDER BY harness, session_id;
 ----
 antigravity	sess-ag-1	true	64
@@ -21,7 +21,7 @@ COPY (SELECT '{"n":1}') TO '{TEST_DIR}/custom-1.jsonl' (FORMAT CSV, HEADER false
 
 query TT
 SELECT harness, session_id
-FROM discover_agent_trace_files(root := '{TEST_DIR}', harness := 'grok-bot')
+FROM discover_agent_trace_files(root_dir := '{TEST_DIR}', harness := 'grok-bot')
 WHERE session_id = 'custom-1';
 ----
 grok-bot	custom-1

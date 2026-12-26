@@ -14,7 +14,7 @@ namespace duckdb {
 namespace {
 
 struct DiscoverBindData : public TableFunctionData {
-	string root;
+	string root_dir;
 	string harness;
 };
 
@@ -33,13 +33,13 @@ unique_ptr<FunctionData> BindDiscover(ClientContext &, TableFunctionBindInput &i
 	auto data = make_uniq<DiscoverBindData>();
 	for (const auto &parameter : input.named_parameters) {
 		const auto &param_name = parameter.first.GetIdentifierName();
-		if (param_name == "root") {
+		if (param_name == "root_dir") {
 			if (parameter.second.IsNull()) {
-				throw InvalidInputException("root must not be NULL");
+				throw InvalidInputException("root_dir must not be NULL");
 			}
-			data->root = StringValue::Get(parameter.second);
-			if (IsBlank(data->root)) {
-				throw InvalidInputException("root must not be empty");
+			data->root_dir = StringValue::Get(parameter.second);
+			if (IsBlank(data->root_dir)) {
+				throw InvalidInputException("root_dir must not be empty");
 			}
 		} else if (param_name == "harness") {
 			if (parameter.second.IsNull()) {
@@ -66,7 +66,7 @@ void DiscoverFunction(ClientContext &context, TableFunctionInput &input, DataChu
 	auto &state = input.global_state->Cast<DiscoverState>();
 	if (!state.initialized) {
 		const auto &bind_data = input.bind_data->Cast<DiscoverBindData>();
-		state.streams = DiscoverTraceStreams(context, bind_data.root, bind_data.harness);
+		state.streams = DiscoverTraceStreams(context, bind_data.root_dir, bind_data.harness);
 		state.initialized = true;
 	}
 	if (state.offset >= state.streams.size()) {
@@ -91,7 +91,7 @@ void DiscoverFunction(ClientContext &context, TableFunctionInput &input, DataChu
 
 } // namespace
 
-vector<DiscoveredTraceStream> DiscoverTraceStreams(ClientContext &context, const string &root,
+vector<DiscoveredTraceStream> DiscoverTraceStreams(ClientContext &context, const string &root_dir,
                                                    const string &harness_filter) {
 	auto &fs = FileSystem::GetFileSystem(context);
 	vector<DiscoveredTraceStream> streams;
@@ -107,15 +107,15 @@ vector<DiscoveredTraceStream> DiscoverTraceStreams(ClientContext &context, const
 
 		string target_dir;
 		bool default_layout = false;
-		if (!root.empty()) {
-			target_dir = fs.CanonicalizePath(fs.ExpandPath(root));
+		if (!root_dir.empty()) {
+			target_dir = fs.CanonicalizePath(fs.ExpandPath(root_dir));
 			if (!fs.DirectoryExists(target_dir)) {
-				throw InvalidInputException("Trace root directory '%s' does not exist", target_dir);
+				throw InvalidInputException("Trace root_dir '%s' does not exist", target_dir);
 			}
 		} else {
 			target_dir = harness->DefaultRoot(fs, fs.GetHomeDirectory());
 			if (target_dir.empty()) {
-				throw InvalidInputException("root parameter is required for custom harness '%s'", harness_filter);
+				throw InvalidInputException("root_dir parameter is required for custom harness '%s'", harness_filter);
 			}
 			if (!fs.DirectoryExists(target_dir)) {
 				return streams;
@@ -125,10 +125,10 @@ vector<DiscoveredTraceStream> DiscoverTraceStreams(ClientContext &context, const
 		harness->Discover(fs, target_dir, default_layout, streams);
 	} else {
 		string home_root;
-		if (!root.empty()) {
-			home_root = fs.CanonicalizePath(fs.ExpandPath(root));
+		if (!root_dir.empty()) {
+			home_root = fs.CanonicalizePath(fs.ExpandPath(root_dir));
 			if (!fs.DirectoryExists(home_root)) {
-				throw InvalidInputException("Trace root directory '%s' does not exist", home_root);
+				throw InvalidInputException("Trace root_dir '%s' does not exist", home_root);
 			}
 		} else {
 			home_root = fs.GetHomeDirectory();
@@ -158,7 +158,7 @@ vector<DiscoveredTraceStream> DiscoverTraceStreams(ClientContext &context, const
 void RegisterTraceDiscovery(ExtensionLoader &loader) {
 	TableFunction function("discover_agent_trace_files", {}, DiscoverFunction, BindDiscover, InitDiscover);
 	function.GetSignature().WithTypedKwargs("options", [](TypedKwargs &options) {
-		options.Add("root", LogicalType::VARCHAR);
+		options.Add("root_dir", LogicalType::VARCHAR);
 		options.Add("harness", LogicalType::VARCHAR);
 	});
 	loader.RegisterFunction(function);
