@@ -14,7 +14,7 @@ SELECT name, source.harness, lance.uri, user_id, poll_interval_ms, lance.max_ste
 FROM agent_trace_subscribe(
     state_catalog := 'sub_state',
     name := 'local_all',
-    source := {'root_dir': 'test/data/traces'},
+    source := {'filepath': 'test/data/traces'},
     lance := {'uri': '{TEST_DIR}/all.lance', 'compact_min_fragments': 4},
     user_id := 'alice'
 );
@@ -25,14 +25,14 @@ statement ok
 SELECT * FROM agent_trace_subscribe(
     state_catalog := 'sub_state',
     name := 'team_codex',
-    source := {'root_dir': 'test/data/traces/.codex/sessions', 'harness': 'codex'},
+    source := {'filepath': 'test/data/traces/.codex/sessions', 'harness': 'codex'},
     lance := {'uri': '{TEST_DIR}/codex.lance', 'max_steps_per_segment': 50},
     poll_interval_ms := 2000
 );
 
 # Partial update preserves untouched struct fields and can clear nullable fields to NULL
 query TTTTIII
-SELECT name, source.root_dir, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments
+SELECT name, source.filepath, lance.uri, user_id, poll_interval_ms, lance.max_steps_per_segment, lance.compact_min_fragments
 FROM agent_trace_update_subscription(
     state_catalog := 'sub_state',
     name := 'local_all',

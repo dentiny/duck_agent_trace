@@ -65,7 +65,7 @@
   <text x="56" y="432" class="card-title">Antigravity &amp; Custom</text>
   <text x="56" y="452" class="mono-sm">chunks/*.jsonl</text>
   <text x="56" y="472" class="body">Multi-chunk stitching &amp;</text>
-  <text x="56" y="488" class="body">user-defined root_dir /</text>
+  <text x="56" y="488" class="body">user-defined filepath /</text>
   <text x="56" y="504" class="body">custom harness logs</text>
 
   <!-- Column 2 Top: DuckDB C++ Extension -->

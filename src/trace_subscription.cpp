@@ -24,7 +24,7 @@ namespace {
 
 LogicalType SourceStructType() {
 	return LogicalType::STRUCT({
-	    {Identifier("root_dir"), LogicalType::VARCHAR},
+	    {Identifier("filepath"), LogicalType::VARCHAR},
 	    {Identifier("harness"), LogicalType::VARCHAR},
 	});
 }
@@ -46,7 +46,7 @@ Value NullableInt32(std::optional<int32_t> val) {
 }
 
 Value ToSourceStruct(const TraceSourceConfig &src) {
-	return Value::STRUCT(SourceStructType(), {NullableVarchar(src.root_dir), NullableVarchar(src.harness)});
+	return Value::STRUCT(SourceStructType(), {NullableVarchar(src.filepath), NullableVarchar(src.harness)});
 }
 
 Value ToLanceStruct(const LanceSinkConfig &lance) {
@@ -68,7 +68,7 @@ unique_ptr<QueryResult> RunQuery(Connection &conn, std::string_view sql_template
 }
 
 struct SubscriptionPatch {
-	std::optional<string> root_dir;
+	std::optional<string> filepath;
 	std::optional<string> harness;
 	std::optional<string> lance_uri;
 	std::optional<int32_t> max_steps_per_segment;
@@ -77,13 +77,13 @@ struct SubscriptionPatch {
 	std::optional<int64_t> poll_interval_ms;
 
 	bool Empty() const {
-		return !root_dir && !harness && !lance_uri && !max_steps_per_segment && !compact_min_fragments && !user_id &&
+		return !filepath && !harness && !lance_uri && !max_steps_per_segment && !compact_min_fragments && !user_id &&
 		       !poll_interval_ms;
 	}
 
 	void ApplyTo(TraceSubscriptionConfig &cfg) const {
-		if (root_dir) {
-			cfg.source.root_dir = *root_dir;
+		if (filepath) {
+			cfg.source.filepath = *filepath;
 		}
 		if (harness) {
 			cfg.source.harness = *harness;
@@ -114,20 +114,20 @@ void ParseSourceStruct(const Value &val, bool allow_null, SubscriptionPatch &pat
 		throw InvalidInputException("source must not be NULL");
 	}
 	if (val.type().id() != LogicalTypeId::STRUCT) {
-		throw InvalidInputException("source must be a STRUCT(root_dir VARCHAR, harness VARCHAR)");
+		throw InvalidInputException("source must be a STRUCT(filepath VARCHAR, harness VARCHAR)");
 	}
 	const auto &children = StructValue::GetChildren(val);
 	for (idx_t i = 0; i < children.size(); i++) {
 		const auto key = StringUtil::Lower(StructType::GetChildName(val.type(), i).GetIdentifierName());
 		const auto &child = children[i];
-		if (key == "root_dir" || key == "harness") {
+		if (key == "filepath" || key == "harness") {
 			if (!child.IsNull() && child.type().id() != LogicalTypeId::VARCHAR) {
 				throw InvalidInputException("source.%s must be VARCHAR", key);
 			}
 			const string parsed = ParseOptionalNonBlankString(child, ("source." + key).c_str());
-			(key == "root_dir" ? patch.root_dir : patch.harness) = parsed;
+			(key == "filepath" ? patch.filepath : patch.harness) = parsed;
 		} else {
-			throw InvalidInputException("Unknown field '%s' in source struct (expected root_dir, harness)", key);
+			throw InvalidInputException("Unknown field '%s' in source struct (expected filepath, harness)", key);
 		}
 	}
 }
@@ -199,7 +199,7 @@ vector<TraceSubscriptionConfig> LoadSubscriptionsOnConnection(Connection &conn, 
 			sub.name = StringValue::Get(chunk->GetValue(0, row));
 			const auto src_val = chunk->GetValue(1, row);
 			const auto &src_children = StructValue::GetChildren(src_val);
-			sub.source.root_dir = src_children[0].IsNull() ? "" : StringValue::Get(src_children[0]);
+			sub.source.filepath = src_children[0].IsNull() ? "" : StringValue::Get(src_children[0]);
 			sub.source.harness = src_children[1].IsNull() ? "" : StringValue::Get(src_children[1]);
 
 			const auto lance_val = chunk->GetValue(2, row);

@@ -19,7 +19,7 @@ statement ok
 SELECT * FROM agent_trace_subscribe(
     state_catalog := 'worker_state',
     name := 'bg_sub',
-    source := {'root_dir': '{TEST_DIR}', 'harness': 'claude-code'},
+    source := {'filepath': '{TEST_DIR}', 'harness': 'claude-code'},
     lance := {'uri': '{TEST_DIR}/bg.lance', 'max_steps_per_segment': 100},
     poll_interval_ms := 60000
 );

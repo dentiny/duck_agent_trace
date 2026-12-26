@@ -10,9 +10,9 @@ description = "C-ABI staticlib bridge exposing agent-trace-tail, agent-trace-cor
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-agent-trace-core = "0.1.1"
+agent-trace-core = "0.1.2"
 agent-trace-lance = { version = "0.1.0", features = ["aws", "azure", "gcp"] }
-agent-trace-tail = "0.1.1"
+agent-trace-tail = "0.1.2"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 uuid = { version = "1", features = ["v4"] }
 

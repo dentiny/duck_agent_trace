@@ -168,7 +168,7 @@ pub struct AgentTraceSessionCursor {
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct AgentTraceSyncLanceRequest {
-    pub root_dir: AgentTraceStr,
+    pub filepath: AgentTraceStr,
     pub harness: AgentTraceStr,
     pub home_dir: AgentTraceStr,
     pub lance_uri: AgentTraceStr,

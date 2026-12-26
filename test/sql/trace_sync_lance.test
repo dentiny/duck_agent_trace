@@ -20,7 +20,7 @@ statement ok
 SELECT * FROM agent_trace_subscribe(
     state_catalog := 'lance_state',
     name := 'manual_sub',
-    source := {'root_dir': '{TEST_DIR}', 'harness': 'claude-code'},
+    source := {'filepath': '{TEST_DIR}', 'harness': 'claude-code'},
     lance := {'uri': '{TEST_DIR}/manual.lance', 'max_steps_per_segment': 100},
     user_id := 'alice'
 );
@@ -84,7 +84,7 @@ statement ok
 SELECT * FROM agent_trace_subscribe(
     state_catalog := 'lance_state',
     name := 'auto_sub',
-    source := {'root_dir': '{TEST_DIR}', 'harness': 'claude-code'},
+    source := {'filepath': '{TEST_DIR}', 'harness': 'claude-code'},
     lance := {'uri': '{TEST_DIR}/auto.lance', 'max_steps_per_segment': 100, 'compact_min_fragments': 2}
 );
 

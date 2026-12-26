@@ -198,7 +198,7 @@ pub unsafe extern "C" fn agent_trace_ffi_sync_lance(
                 .transpose()?;
 
             lance_engine::handle_sync_lance(SyncLanceParams {
-                root_dir: req.root_dir.as_opt_non_empty()?,
+                filepath: req.filepath.as_opt_non_empty()?,
                 harness: req.harness.as_opt_non_empty()?,
                 home_dir: req.home_dir.as_opt_non_empty()?,
                 target,
@@ -342,7 +342,7 @@ mod tests {
         assert!(!fetch_stats(lance_uri).exists);
 
         let sync_req1 = AgentTraceSyncLanceRequest {
-            root_dir: AgentTraceStr::from_str_ref(trace_dir.to_str().unwrap()),
+            filepath: AgentTraceStr::from_str_ref(trace_dir.to_str().unwrap()),
             harness: AgentTraceStr::from_str_ref("claude-code"),
             home_dir: AgentTraceStr::empty(),
             lance_uri: AgentTraceStr::from_str_ref(lance_uri),
@@ -429,6 +429,64 @@ mod tests {
 
             agent_trace_ffi_free_sync_lance_result(sync_out2);
             agent_trace_ffi_free_sync_lance_result(sync_out1);
+        }
+    }
+
+    #[test]
+    fn single_file_filepath_syncs_only_target_codex_session() {
+        let dir = TempDir::new().unwrap();
+        let day_dir = dir.path().join("2026/12/20");
+        fs::create_dir_all(&day_dir).unwrap();
+
+        let target_uuid = "01a295a5-113b-7663-8592-11d9a028de20";
+        let target_file = day_dir.join(format!("rollout-2026-12-20T14-49-12-{target_uuid}.jsonl"));
+        let sibling_file =
+            day_dir.join("rollout-2026-12-20T13-15-48-01a2954f-8e1b-7b00-a42e-111caac795ed.jsonl");
+
+        let codex_user_line = r#"{"timestamp":"2026-12-20T14:49:12Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello single session"}]}}"#;
+        let sibling_line = r#"{"timestamp":"2026-12-20T13:15:48Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"should be ignored"}]}}"#;
+        fs::write(&target_file, format!("{codex_user_line}\n")).unwrap();
+        fs::write(&sibling_file, format!("{sibling_line}\n")).unwrap();
+
+        let lance_path = dir.path().join("single_codex.lance");
+        let lance_uri = lance_path.to_str().unwrap();
+
+        let req = AgentTraceSyncLanceRequest {
+            filepath: AgentTraceStr::from_str_ref(target_file.to_str().unwrap()),
+            harness: AgentTraceStr::from_str_ref("codex"),
+            home_dir: AgentTraceStr::empty(),
+            lance_uri: AgentTraceStr::from_str_ref(lance_uri),
+            storage_options: ptr::null(),
+            storage_options_len: 0,
+            user_id: AgentTraceStr::from_str_ref("haojiang"),
+            max_steps_per_segment: 100,
+            compact_min_fragments: AgentTraceOpt::default(),
+            watermarks: ptr::null(),
+            watermarks_len: 0,
+            cursors: ptr::null(),
+            cursors_len: 0,
+        };
+        let (mut out, mut err) = (ptr::null_mut(), ptr::null_mut());
+        assert_eq!(
+            unsafe { agent_trace_ffi_sync_lance(&raw const req, &raw mut out, &raw mut err) },
+            0
+        );
+        unsafe {
+            let r = &*out;
+            assert_eq!(
+                (
+                    r.lines_read,
+                    r.steps_normalized,
+                    r.segments_written,
+                    r.updated_watermarks_len,
+                    r.updated_cursors_len,
+                ),
+                (1, 1, 1, 1, 1)
+            );
+            let cur = &*r.updated_cursors;
+            assert_eq!(cur.harness.as_str().unwrap(), "codex");
+            assert_eq!(cur.session_id.as_str().unwrap(), target_uuid);
+            agent_trace_ffi_free_sync_lance_result(out);
         }
     }
 }
