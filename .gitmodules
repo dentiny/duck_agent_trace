@@ -6,6 +6,3 @@
 	path = extension-ci-tools
 	url = https://github.com/duckdb/extension-ci-tools
 	branch = main
-[submodule "external/duckdb_schema_management"]
-	path = external/duckdb_schema_management
-	url = https://github.com/dentiny/duckdb_schema_management.git

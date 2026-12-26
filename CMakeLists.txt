@@ -97,7 +97,7 @@ file(
   "} // namespace duckdb\n")
 
 include_directories(${CMAKE_CURRENT_BINARY_DIR} src/include
-                    external/duckdb_schema_management/src/include)
+                    ${DUCKDB_EXTENSION_DUCK_SCHEMA_INCLUDE_PATH})
 
 set(EXTENSION_SOURCES src/agent_trace_extension.cpp src/schema_migration.cpp)
 
