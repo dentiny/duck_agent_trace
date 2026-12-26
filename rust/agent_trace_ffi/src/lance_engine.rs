@@ -23,7 +23,7 @@ use crate::ffi_types::{
 
 static TOKIO_RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
-fn tokio_runtime() -> Result<&'static Runtime, String> {
+pub(crate) fn tokio_runtime() -> Result<&'static Runtime, String> {
     let result = TOKIO_RUNTIME.get_or_init(|| {
         Builder::new_multi_thread()
             .enable_all()

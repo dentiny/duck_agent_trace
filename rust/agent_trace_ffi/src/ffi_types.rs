@@ -235,6 +235,33 @@ pub struct AgentTraceCompactionReport {
     pub lance_version: u64,
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct AgentTraceUiDatasetTarget {
+    pub name: AgentTraceStr,
+    pub lance_uri: AgentTraceStr,
+    pub harness: AgentTraceStr,
+    pub filepath: AgentTraceStr,
+    pub storage_options: *const AgentTraceKV,
+    pub storage_options_len: usize,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct AgentTraceUiStartRequest {
+    pub host: AgentTraceStr,
+    pub port: u16,
+    pub datasets: *const AgentTraceUiDatasetTarget,
+    pub datasets_len: usize,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct AgentTraceUiStartResult {
+    pub handle: *mut c_void,
+    pub bound_port: u16,
+}
+
 /// Backing storage kept alive for [`AgentTraceSyncLanceResult`].
 #[derive(Debug)]
 pub struct SyncLanceOwner {

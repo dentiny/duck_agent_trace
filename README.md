@@ -6,8 +6,6 @@ DuckDB extension for continuous coding-agent trajectory collection, ATIF-v1.8 no
 
 ![duck_agent_trace architecture](docs/architecture.svg)
 
-- **Thin DuckDB C++ layer (`src/`)**: Registers SQL table functions, manages `duck_schema`-versioned state tables (`subscriptions`, `file_watermarks`, `session_cursors`), resolves ephemeral cloud credentials from DuckDB's `SecretManager`, and hosts the per-database background polling worker (`TraceWorkerManager`). Zero JSON parsing or Lance logic lives in C++.
-- **Typed Rust C-ABI staticlib (`rust/agent_trace_ffi/`)**: Orchestrates `agent-trace-tail` (multi-harness file discovery, generation-aware byte-offset tailing, cross-chunk stitching), `agent-trace-core` (ATIF-v1.8 normalization for Claude Code, Codex, Cursor, Antigravity, and custom JSONL harnesses), and `agent-trace-lance` (resumable segmentation, Lance appends, manifest stats, and native compaction).
 
 ## Quick Start
 
@@ -43,6 +41,12 @@ SELECT trajectory_id, harness, session_id, segment_idx, step_count,
        model_name, total_input_tokens, total_output_tokens, schema_version
 FROM '/tmp/agent_traces.lance'
 ORDER BY session_id, segment_idx;
+-- 5. Launch the embedded Harbor Trajectory Viewer + Lance Data Viewer web UI
+SELECT * FROM agent_trace_ui_start(state_catalog := 'state_db', port := 4215);
+-- Or inspect any standalone Lance dataset directly:
+-- SELECT * FROM agent_trace_ui_start(lance_uri := '/tmp/agent_traces.lance', port := 4215);
+SELECT * FROM agent_trace_ui_status();
+SELECT * FROM agent_trace_ui_stop();
 ```
 
 ## Cloud Object Storage Credentials
@@ -99,6 +103,18 @@ Subscriptions are reloaded dynamically on every wake cycle so `subscribe` / `upd
 | `agent_trace_start` | `state_catalog`, `subscription` (optional filter), `initial_sync` (`BOOLEAN`, default `false` — when `true`, waits for the background thread to complete its first sync cycle) | `running, state_catalog, subscription_filter, started_at` |
 | `agent_trace_stop` | _(none)_ | `was_running, state_catalog, cycles_completed, total_segments_written, total_errors` |
 | `agent_trace_status` | _(none)_ | `running, state_catalog, subscription, cycles_completed, total_lines_read, total_steps_normalized, total_segments_written, error_count, last_sync_at, last_lance_version, last_error` |
+
+### Built-in Web UI (Harbor Trajectory Viewer + Lance Data Viewer)
+
+Serves a self-contained dual-tab web UI over HTTP on the shared Rust Tokio runtime (zero external assets, strict CSP):
+- **Trajectory Viewer**: Session sidebar with search & harness filters, KPI summary strip, step jump bar, role-colored ATIF-v1.8 stitched timeline (collapsible thinking, tool calls & observations, Markdown rendering, raw segment JSON), and optional live auto-refresh.
+- **Lance Data Viewer**: Version history & time-travel checkout, Arrow schema inspector, fragment/data-file storage breakdown, paginated data rows, and an interactive JSON tree/Markdown cell inspector.
+
+| Function | Parameters | Returns |
+| --- | --- | --- |
+| `agent_trace_ui_start` | `state_catalog` (default: current DB), `subscription` (optional filter), `lance_uri` (optional standalone Lance dataset URI — mutually exclusive with `subscription`), `host` (default `'127.0.0.1'`), `port` (default `4215`, `0` for ephemeral port) | `running, url, host, port, dataset_count, started_at` |
+| `agent_trace_ui_stop` | _(none)_ | `was_running, url` |
+| `agent_trace_ui_status` | _(none)_ | `running, url, host, port, dataset_count, started_at` |
 
 ### Schema Migrations
 

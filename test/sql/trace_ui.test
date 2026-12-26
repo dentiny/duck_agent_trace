@@ -1,0 +1,73 @@
+# name: test/sql/trace_ui.test
+# description: Test embedded Harbor Trajectory Viewer + Lance Data Viewer HTTP server lifecycle
+# group: [sql]
+
+require agent_trace
+
+# Initial status before starting
+query TTTIIT
+SELECT running, url, host, port, dataset_count, started_at
+FROM agent_trace_ui_status();
+----
+false	NULL	NULL	NULL	0	NULL
+
+# Stop when not running returns was_running = false
+query TT
+SELECT was_running, url
+FROM agent_trace_ui_stop();
+----
+false	NULL
+
+# Start standalone viewer targeting an explicit lance_uri on ephemeral port 0
+query TTTTTT
+SELECT running, url LIKE 'http://127.0.0.1:%', host, port > 0, dataset_count = 1, started_at IS NOT NULL
+FROM agent_trace_ui_start(lance_uri := '{TEST_DIR}/ui_standalone.lance', port := 0);
+----
+true	true	127.0.0.1	true	true	true
+
+query TTTTTT
+SELECT running, url LIKE 'http://127.0.0.1:%', host, port > 0, dataset_count = 1, started_at IS NOT NULL
+FROM agent_trace_ui_status();
+----
+true	true	127.0.0.1	true	true	true
+
+# Stop cleanly
+query TT
+SELECT was_running, url LIKE 'http://127.0.0.1:%'
+FROM agent_trace_ui_stop();
+----
+true	true
+
+query T
+SELECT running FROM agent_trace_ui_status();
+----
+false
+
+# Start from registered subscriptions in a state catalog
+statement ok
+ATTACH ':memory:' AS ui_state;
+
+statement ok
+SELECT * FROM agent_trace_subscribe(
+    state_catalog := 'ui_state',
+    name := 'ui_sub',
+    source := {'filepath': '{TEST_DIR}', 'harness': 'claude-code'},
+    lance := {'uri': '{TEST_DIR}/ui_sub.lance'}
+);
+
+query TTTT
+SELECT running, host, port > 0, dataset_count = 1
+FROM agent_trace_ui_start(state_catalog := 'ui_state', subscription := 'ui_sub', port := 0);
+----
+true	127.0.0.1	true	true
+
+query T
+SELECT was_running FROM agent_trace_ui_stop();
+----
+true
+
+# Reject passing both lance_uri and subscription
+statement error
+SELECT * FROM agent_trace_ui_start(lance_uri := '{TEST_DIR}/a.lance', subscription := 'ui_sub', port := 0);
+----
+either 'lance_uri' or 'subscription'
