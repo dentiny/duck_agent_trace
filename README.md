@@ -21,7 +21,7 @@ ATTACH 'trace_state.duckdb' AS state_db;
 SELECT * FROM agent_trace_subscribe(
     state_catalog := 'state_db',
     name := 'local_all',
-    source := {'root_dir': '~/.claude/projects', 'harness': 'claude-code'},
+    source := {'filepath': '~/.claude/projects', 'harness': 'claude-code'},
     lance := {'uri': '/tmp/agent_traces.lance', 'max_steps_per_segment': 100, 'compact_min_fragments': 8},
     user_id := 'alice',
     poll_interval_ms := 30000
@@ -77,7 +77,7 @@ Supported URI schemes and DuckDB secret types:
 
 | Function | Parameters | Returns |
 | --- | --- | --- |
-| `agent_trace_subscribe` | `state_catalog` (default: current DB), `name` (required), `source := STRUCT(root_dir VARCHAR, harness VARCHAR)` (`root_dir` accepts a directory or a single `.jsonl` session file when `harness` is set), `lance := STRUCT(uri VARCHAR, max_steps_per_segment INTEGER, compact_min_fragments INTEGER)` (`uri` required; `max_steps_per_segment` defaults to `100`; `compact_min_fragments` `>= 2` or `NULL`), `user_id`, `poll_interval_ms` (default: `300000`, `>= 100`) | `name, source, lance, user_id, poll_interval_ms, created_at, updated_at` |
+| `agent_trace_subscribe` | `state_catalog` (default: current DB), `name` (required), `source := STRUCT(filepath VARCHAR, harness VARCHAR)` (`filepath` accepts a directory or a single `.jsonl` session file when `harness` is set), `lance := STRUCT(uri VARCHAR, max_steps_per_segment INTEGER, compact_min_fragments INTEGER)` (`uri` required; `max_steps_per_segment` defaults to `100`; `compact_min_fragments` `>= 2` or `NULL`), `user_id`, `poll_interval_ms` (default: `300000`, `>= 100`) | `name, source, lance, user_id, poll_interval_ms, created_at, updated_at` |
 | `agent_trace_update_subscription` | `state_catalog`, `name` (required), plus any subset of `source`, `lance`, `user_id`, `poll_interval_ms` (preserves untouched sibling struct fields; explicit `NULL` clears nullable fields) | `name, source, lance, user_id, poll_interval_ms, created_at, updated_at` |
 | `agent_trace_unsubscribe` | `state_catalog`, `name` (required), `purge_state` (`BOOLEAN`, default `false` — when `true`, deletes scoped `file_watermarks` and `session_cursors`) | `name, removed, watermarks_purged, cursors_purged` |
 | `agent_trace_subscriptions` | `state_catalog`, `name` (optional filter) | `name, source, lance, user_id, poll_interval_ms, created_at, updated_at` |

@@ -15,7 +15,7 @@ class ExtensionLoader;
 
 // Input trace discovery source configuration for one subscription.
 struct TraceSourceConfig {
-	string root_dir;
+	string filepath;
 	string harness;
 };
 

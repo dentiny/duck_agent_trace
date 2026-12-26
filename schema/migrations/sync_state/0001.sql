@@ -1,7 +1,7 @@
 CREATE SCHEMA IF NOT EXISTS agent_trace_state;
 
 CREATE TYPE agent_trace_state.source_config AS STRUCT (
-    root_dir VARCHAR,
+    filepath VARCHAR,
     harness  VARCHAR
 );
 
@@ -15,7 +15,7 @@ CREATE TABLE agent_trace_state.subscriptions (
     name              VARCHAR PRIMARY KEY CHECK (regexp_matches(name, '\S')),
     source            agent_trace_state.source_config NOT NULL
                       CHECK (
-                          (source.root_dir IS NULL OR regexp_matches(source.root_dir, '\S'))
+                          (source.filepath IS NULL OR regexp_matches(source.filepath, '\S'))
                           AND (source.harness IS NULL OR regexp_matches(source.harness, '\S'))
                       ),
     lance             agent_trace_state.lance_config NOT NULL

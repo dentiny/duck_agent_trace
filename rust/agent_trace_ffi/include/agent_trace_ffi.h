@@ -45,7 +45,7 @@ typedef struct AgentTraceSessionCursor {
 } AgentTraceSessionCursor;
 
 typedef struct AgentTraceSyncLanceRequest {
-	AgentTraceStr root_dir;
+	AgentTraceStr filepath;
 	AgentTraceStr harness;
 	AgentTraceStr home_dir;
 	AgentTraceStr lance_uri;

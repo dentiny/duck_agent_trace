@@ -198,7 +198,7 @@ pub unsafe extern "C" fn agent_trace_ffi_sync_lance(
                 .transpose()?;
 
             lance_engine::handle_sync_lance(SyncLanceParams {
-                root_dir: req.root_dir.as_opt_non_empty()?,
+                filepath: req.filepath.as_opt_non_empty()?,
                 harness: req.harness.as_opt_non_empty()?,
                 home_dir: req.home_dir.as_opt_non_empty()?,
                 target,
@@ -342,7 +342,7 @@ mod tests {
         assert!(!fetch_stats(lance_uri).exists);
 
         let sync_req1 = AgentTraceSyncLanceRequest {
-            root_dir: AgentTraceStr::from_str_ref(trace_dir.to_str().unwrap()),
+            filepath: AgentTraceStr::from_str_ref(trace_dir.to_str().unwrap()),
             harness: AgentTraceStr::from_str_ref("claude-code"),
             home_dir: AgentTraceStr::empty(),
             lance_uri: AgentTraceStr::from_str_ref(lance_uri),
@@ -433,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn single_file_root_dir_syncs_only_target_codex_session() {
+    fn single_file_filepath_syncs_only_target_codex_session() {
         let dir = TempDir::new().unwrap();
         let day_dir = dir.path().join("2026/12/20");
         fs::create_dir_all(&day_dir).unwrap();
@@ -452,7 +452,7 @@ mod tests {
         let lance_uri = lance_path.to_str().unwrap();
 
         let req = AgentTraceSyncLanceRequest {
-            root_dir: AgentTraceStr::from_str_ref(target_file.to_str().unwrap()),
+            filepath: AgentTraceStr::from_str_ref(target_file.to_str().unwrap()),
             harness: AgentTraceStr::from_str_ref("codex"),
             home_dir: AgentTraceStr::empty(),
             lance_uri: AgentTraceStr::from_str_ref(lance_uri),

@@ -40,7 +40,7 @@ fn tokio_runtime() -> Result<&'static Runtime, String> {
 /// Parameters for one incremental tail -> normalize -> segment -> Lance append cycle.
 #[derive(Debug)]
 pub struct SyncLanceParams<'a> {
-    pub root_dir: Option<&'a str>,
+    pub filepath: Option<&'a str>,
     pub harness: Option<&'a str>,
     pub home_dir: Option<&'a str>,
     pub target: LanceTarget,
@@ -232,7 +232,7 @@ pub fn handle_sync_lance(
     }
 
     let streams = discover_streams(
-        params.root_dir.map(Path::new),
+        params.filepath.map(Path::new),
         params.harness,
         params.home_dir.map(Path::new),
     )

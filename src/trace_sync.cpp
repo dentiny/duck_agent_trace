@@ -256,7 +256,7 @@ void CompactFunction(ClientContext &context, TableFunctionInput &input, DataChun
 TraceSyncOutcome SyncSubscriptionOnce(ClientContext &context, const Identifier &state_catalog,
                                       const TraceSubscriptionConfig &sub) {
 	auto &fs = FileSystem::GetFileSystem(context);
-	const string expanded_root = sub.source.root_dir.empty() ? "" : fs.ExpandPath(sub.source.root_dir);
+	const string expanded_filepath = sub.source.filepath.empty() ? "" : fs.ExpandPath(sub.source.filepath);
 	const string home_dir = fs.GetHomeDirectory();
 	const string resolved_uri = ExpandLocalPathIfNeeded(context, sub.lance.uri);
 
@@ -278,7 +278,7 @@ TraceSyncOutcome SyncSubscriptionOnce(ClientContext &context, const Identifier &
 	        : std::nullopt;
 
 	const AgentTraceSyncLanceRequest req {
-	    ToFfiStr(expanded_root),
+	    ToFfiStr(expanded_filepath),
 	    ToFfiStr(sub.source.harness),
 	    ToFfiStr(home_dir),
 	    ToFfiStr(resolved_uri),
