@@ -4,6 +4,8 @@
 #include "duck_schema_extension.hpp"
 #include "duckdb/main/database.hpp"
 #include "schema_migration.hpp"
+#include "trace_delta_reader.hpp"
+#include "trace_discovery.hpp"
 
 namespace duckdb {
 namespace {
@@ -12,7 +14,10 @@ void LoadInternal(ExtensionLoader &loader) {
 	DuckDB db(loader.GetDatabaseInstance());
 	db.LoadStaticExtension<DuckSchemaExtension>();
 	RegisterSchemaMigration(loader);
-	loader.SetDescription("Collect, normalize, and sync continuous coding-agent trajectories into Lance and DuckDB.");
+	RegisterTraceDiscovery(loader);
+	RegisterTraceDeltaReader(loader);
+	loader.SetDescription("Collect, normalize, and sync continuous coding-agent "
+	                      "trajectories into Lance and DuckDB.");
 }
 
 } // namespace

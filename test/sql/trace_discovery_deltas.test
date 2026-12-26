@@ -1,0 +1,76 @@
+# name: test/sql/trace_discovery_deltas.test
+# description: test multi-harness trace discovery and incremental watermark delta reading
+# group: [sql]
+
+require agent_trace
+
+# Discover streams across built-in harnesses (codex, claude-code, cursor, antigravity)
+query TTI
+SELECT harness, session_id, is_chunked
+FROM discover_agent_trace_files(root := 'test/data/traces')
+ORDER BY harness, session_id;
+----
+antigravity	sess-ag-1	true
+claude-code	sess-claude-1	false
+codex	01a295a5-113b-7663-8592-11d9a028de20	false
+cursor	sess-cursor-1	false
+
+# Initialize sync_state schema
+query TTI
+CALL migrate_agent_trace_schema(scope := 'sync_state');
+----
+memory	sync_state	1
+
+# Read deltas: stitches Antigravity chunks and holds back incomplete trailing line in Codex
+query TTIT
+SELECT harness, session_id, generation, line
+FROM read_agent_trace_deltas(root := 'test/data/traces', commit := true)
+ORDER BY harness, chunk_name, line_offset;
+----
+antigravity	sess-ag-1	1	{"step":1}
+antigravity	sess-ag-1	1	{"step":2,"text":"hello world"}
+antigravity	sess-ag-1	1	{"step":3}
+claude-code	sess-claude-1	1	{"type":"user","text":"hi"}
+codex	01a295a5-113b-7663-8592-11d9a028de20	1	{"seq":1,"role":"user"}
+codex	01a295a5-113b-7663-8592-11d9a028de20	1	{"seq":2,"role":"assistant"}
+cursor	sess-cursor-1	1	{"role":"user","text":"hello"}
+
+# Re-running after commit emits zero duplicate lines
+query I
+SELECT count(*) FROM read_agent_trace_deltas(root := 'test/data/traces', commit := true);
+----
+0
+
+# Custom harness: initial read, incremental append, and rewrite (generation bump)
+statement ok
+COPY (SELECT '{"n":1}') TO '{TEST_DIR}/s1.jsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
+
+query IT
+SELECT generation, line
+FROM read_agent_trace_deltas(root := '{TEST_DIR}', harness := 'grok-bot', commit := true)
+WHERE session_id = 's1';
+----
+1	{"n":1}
+
+# Append a second line while keeping the prefix identical -> same generation, only new line returned
+statement ok
+COPY (SELECT * FROM (VALUES ('{"n":1}'), ('{"n":2}')))
+TO '{TEST_DIR}/s1.jsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
+
+query IT
+SELECT generation, line
+FROM read_agent_trace_deltas(root := '{TEST_DIR}', harness := 'grok-bot', commit := true)
+WHERE session_id = 's1';
+----
+1	{"n":2}
+
+# Overwrite with different content -> generation bumps to 2 and re-reads from offset 0
+statement ok
+COPY (SELECT '{"n":99}') TO '{TEST_DIR}/s1.jsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
+
+query IT
+SELECT generation, line
+FROM read_agent_trace_deltas(root := '{TEST_DIR}', harness := 'grok-bot', commit := true)
+WHERE session_id = 's1';
+----
+2	{"n":99}
