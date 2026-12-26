@@ -201,9 +201,6 @@ set(EXTENSION_SOURCES
     src/schema_migration.cpp
     src/scoped_transaction.cpp
     src/secret_resolver.cpp
-    src/trace_delta_reader.cpp
-    src/trace_discovery.cpp
-    src/trace_normalizer.cpp
     src/trace_state_store.cpp
     src/trace_subscription.cpp
     src/trace_sync.cpp

@@ -128,33 +128,6 @@ pub struct AgentTraceKV {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct AgentTraceDiscoverRequest {
-    pub root_dir: AgentTraceStr,
-    pub harness: AgentTraceStr,
-    pub home_dir: AgentTraceStr,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct AgentTraceStream {
-    pub file_key: AgentTraceStr,
-    pub harness: AgentTraceStr,
-    pub session_id: AgentTraceStr,
-    pub path: AgentTraceStr,
-    pub size_bytes: u64,
-    pub mtime_ns: i64,
-}
-
-#[repr(C)]
-#[derive(Debug)]
-pub struct AgentTraceDiscoverResult {
-    pub items: *const AgentTraceStream,
-    pub len: usize,
-    pub owner: *mut c_void,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
 pub struct AgentTraceWatermark {
     pub file_key: AgentTraceStr,
     pub harness: AgentTraceStr,
@@ -190,79 +163,6 @@ pub struct AgentTraceSessionCursor {
     pub session_id: AgentTraceStr,
     pub flushed_step_idx: i64,
     pub next_segment_idx: u32,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct AgentTraceDeltaLine {
-    pub file_key: AgentTraceStr,
-    pub harness: AgentTraceStr,
-    pub session_id: AgentTraceStr,
-    pub generation: u64,
-    pub line_offset: u64,
-    pub line_bytes: u64,
-    pub line: AgentTraceStr,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct AgentTraceReadDeltasRequest {
-    pub root_dir: AgentTraceStr,
-    pub harness: AgentTraceStr,
-    pub home_dir: AgentTraceStr,
-    pub watermarks: *const AgentTraceWatermark,
-    pub watermarks_len: usize,
-    pub max_bytes_per_stream: AgentTraceOpt<u64>,
-    pub max_total_bytes: AgentTraceOpt<u64>,
-}
-
-#[repr(C)]
-#[derive(Debug)]
-pub struct AgentTraceReadDeltasResult {
-    pub lines: *const AgentTraceDeltaLine,
-    pub lines_len: usize,
-    pub updated_watermarks: *const AgentTraceWatermark,
-    pub updated_watermarks_len: usize,
-    pub owner: *mut c_void,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct AgentTraceNormalizeRequest {
-    pub lines: *const AgentTraceDeltaLine,
-    pub lines_len: usize,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct AgentTraceNormalizedStep {
-    pub file_key: AgentTraceStr,
-    pub harness: AgentTraceStr,
-    pub session_id: AgentTraceStr,
-    pub generation: u64,
-    pub line_offset: u64,
-    pub step_id: i64,
-    pub timestamp: AgentTraceStr,
-    pub source: AgentTraceStr,
-    pub model_name: AgentTraceStr,
-    pub message: AgentTraceStr,
-    pub reasoning_content: AgentTraceStr,
-    pub tool_calls_json: AgentTraceStr,
-    pub observation_json: AgentTraceStr,
-    pub input_tokens: AgentTraceOpt<i64>,
-    pub cached_tokens: AgentTraceOpt<i64>,
-    pub output_tokens: AgentTraceOpt<i64>,
-    pub cost_usd: AgentTraceOpt<f64>,
-    pub atif_step_json: AgentTraceStr,
-}
-
-#[repr(C)]
-#[derive(Debug)]
-pub struct AgentTraceNormalizeResult {
-    pub steps: *const AgentTraceNormalizedStep,
-    pub steps_len: usize,
-    pub malformed_lines: u64,
-    pub owner: *mut c_void,
 }
 
 #[repr(C)]
@@ -333,21 +233,6 @@ pub struct AgentTraceCompactionReport {
     pub files_removed: u64,
     pub files_added: u64,
     pub lance_version: u64,
-}
-
-/// Backing storage kept alive for the lifetime of an FFI result handle.
-#[derive(Debug)]
-pub struct SingleSliceOwner<T> {
-    pub items: Box<[T]>,
-    pub arena: StringArena,
-}
-
-/// Backing storage kept alive for [`AgentTraceReadDeltasResult`].
-#[derive(Debug)]
-pub struct ReadDeltasOwner {
-    pub lines: Box<[AgentTraceDeltaLine]>,
-    pub watermarks: Box<[AgentTraceWatermark]>,
-    pub arena: StringArena,
 }
 
 /// Backing storage kept alive for [`AgentTraceSyncLanceResult`].

@@ -9,8 +9,6 @@ namespace duckdb {
 
 class Value;
 
-inline constexpr const char *DEFAULT_SUBSCRIPTION_NAME = "__default__";
-
 // Substitutes `{{catalog}}` in an embedded SQL template with an optionally quoted catalog identifier.
 string RenderCatalogSql(std::string_view sql_template, const Identifier &catalog);
 

@@ -32,14 +32,6 @@ inline Value FfiNullableVarchar(AgentTraceStr view) {
 	return (view.ptr && view.len > 0) ? Value(string(view.ptr, view.len)) : Value(LogicalType::VARCHAR);
 }
 
-inline Value FfiOptBigInt(AgentTraceOptI64 opt) {
-	return opt.is_some ? Value::BIGINT(opt.value) : Value(LogicalType::BIGINT);
-}
-
-inline Value FfiOptDouble(AgentTraceOptF64 opt) {
-	return opt.is_some ? Value::DOUBLE(opt.value) : Value(LogicalType::DOUBLE);
-}
-
 template <typename T, void (*FreeFn)(T *)>
 struct FfiDeleter {
 	void operator()(T *ptr) const noexcept {
@@ -49,12 +41,6 @@ struct FfiDeleter {
 	}
 };
 
-using DiscoverResultPtr =
-    std::unique_ptr<AgentTraceDiscoverResult, FfiDeleter<AgentTraceDiscoverResult, agent_trace_ffi_free_discover_result>>;
-using ReadDeltasResultPtr = std::unique_ptr<
-    AgentTraceReadDeltasResult, FfiDeleter<AgentTraceReadDeltasResult, agent_trace_ffi_free_read_deltas_result>>;
-using NormalizeResultPtr = std::unique_ptr<
-    AgentTraceNormalizeResult, FfiDeleter<AgentTraceNormalizeResult, agent_trace_ffi_free_normalize_result>>;
 using SyncLanceResultPtr = std::unique_ptr<
     AgentTraceSyncLanceResult, FfiDeleter<AgentTraceSyncLanceResult, agent_trace_ffi_free_sync_lance_result>>;
 

@@ -66,8 +66,6 @@ dependencies = [
  "agent-trace-core",
  "agent-trace-lance",
  "agent-trace-tail",
- "serde",
- "serde_json",
  "tempfile",
  "tokio",
  "uuid",
