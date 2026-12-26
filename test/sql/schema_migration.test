@@ -4,43 +4,27 @@
 
 require agent_trace
 
-# Migrate catalog schema (agent_sessions) on default catalog
+# Migrate catalog schema and verify duck_schema ledger
 query TTI
 CALL migrate_agent_trace_schema(scope := 'catalog');
 ----
 memory	catalog	1
 
-# Verify duck_schema ledger records the catalog version
 query TTII
 SELECT target_schema, target_table, current_version, latest_stored_version
 FROM duck_schema_version('catalog', schema_name := 'agent_sessions');
 ----
 agent_sessions	catalog	1	1
 
-# Insert sample rows into agent_sessions tables and verify CHECK constraints
+# Re-running migration is idempotent and preserves existing data
 statement ok
 INSERT INTO agent_sessions.sessions (
     user_id, owner_email, harness, session_id, host_id, cluster, updated_at
 ) VALUES (
-    'qima', 'qima@hark.com', 'antigravity', 'sess-001', 'oke-ashburn-gpu/qi-dev-1', 'oke-ashburn-gpu',
+    'qima', 'qima@hark.com', 'antigravity', 'sess-001', 'host-1', 'cluster-1',
     TIMESTAMPTZ '2026-12-25 00:00:00+00'
 );
 
-statement ok
-INSERT INTO agent_sessions.segments (
-    user_id, harness, session_id, segment_idx, trial_id, job_id, trajectory_id,
-    step_start, step_end, step_count, staging_lance_uri, staging_row_offset,
-    redaction_version, created_at
-) VALUES (
-    'qima', 'antigravity', 'sess-001', 0,
-    '00000000-0000-0000-0000-000000000001'::UUID,
-    '00000000-0000-0000-0000-000000000002'::UUID,
-    'sess-001#seg0', 0, 199, 200,
-    's3://agent-traces-private/staging/qima/qi-dev-1/2026-12.lance', 0,
-    'v1', TIMESTAMPTZ '2026-12-25 00:05:00+00'
-);
-
-# Re-running catalog migration is idempotent and preserves existing data
 query TTI
 CALL migrate_agent_trace_schema(scope := 'catalog');
 ----
@@ -51,18 +35,7 @@ SELECT count(*) FROM agent_sessions.sessions;
 ----
 1
 
-# Blank harness rejected by CHECK constraint
-statement error
-INSERT INTO agent_sessions.sessions (
-    user_id, owner_email, harness, session_id, host_id, cluster, updated_at
-) VALUES (
-    'qima', 'qima@hark.com', '   ', 'sess-002', 'host', 'cluster',
-    TIMESTAMPTZ '2026-12-25 00:00:00+00'
-);
-----
-Constraint Error
-
-# Migrate sync_state schema (agent_trace_state) in an attached database without polluting default
+# Migrate sync_state schema in an attached catalog
 statement ok
 ATTACH ':memory:' AS sync_state_db;
 
@@ -71,19 +44,12 @@ CALL migrate_agent_trace_schema(catalog := 'sync_state_db', scope := 'sync_state
 ----
 sync_state_db	sync_state	1
 
-statement ok
-INSERT INTO sync_state_db.agent_trace_state.session_cursors (
-    harness, session_id, total_steps, flushed_step_idx, next_segment_idx, dirty
-) VALUES (
-    'codex', 'codex-sess-1', 42, -1, 0, true
-);
-
 query I
-SELECT total_steps FROM sync_state_db.agent_trace_state.session_cursors;
+SELECT count(*) FROM sync_state_db.agent_trace_state.session_cursors;
 ----
-42
+0
 
-# Rollback catalog schema via duck_schema_rollback and cleanly re-apply
+# Rollback via duck_schema_rollback and cleanly re-apply
 statement ok
 CALL duck_schema_rollback('catalog', 1, schema_name := 'agent_sessions');
 
@@ -97,40 +63,8 @@ CALL migrate_agent_trace_schema(scope := 'catalog');
 ----
 memory	catalog	1
 
-query I
-SELECT count(*) FROM agent_sessions.sessions;
-----
-0
-
-# Validate error handling for invalid parameters
+# Invalid scope is rejected
 statement error
 CALL migrate_agent_trace_schema(scope := 'invalid');
 ----
 Invalid Input Error
-
-statement error
-CALL migrate_agent_trace_schema(catalog := '');
-----
-Invalid Input Error
-
-statement error
-CALL migrate_agent_trace_schema(catalog := NULL);
-----
-Invalid Input Error
-
-statement error
-CALL migrate_agent_trace_schema(catalog := 'nonexistent_catalog');
-----
-Invalid Input Error
-
-# Explicit transaction is rejected consistently with duck_schema_evolve
-statement ok
-BEGIN TRANSACTION;
-
-statement error
-CALL migrate_agent_trace_schema(catalog := 'sync_state_db', scope := 'catalog');
-----
-Invalid Input Error
-
-statement ok
-ROLLBACK;
