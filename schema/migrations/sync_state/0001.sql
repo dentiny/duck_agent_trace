@@ -1,20 +1,24 @@
 CREATE SCHEMA IF NOT EXISTS agent_trace_state;
 
+CREATE TYPE agent_trace_state.source_config AS STRUCT (
+    root_dir VARCHAR,
+    harness  VARCHAR
+);
+
+CREATE TYPE agent_trace_state.lance_config AS STRUCT (
+    uri                   VARCHAR,
+    max_steps_per_segment INTEGER,
+    compact_min_fragments INTEGER
+);
+
 CREATE TABLE agent_trace_state.subscriptions (
     name              VARCHAR PRIMARY KEY CHECK (regexp_matches(name, '\S')),
-    source            STRUCT(
-                          root_dir VARCHAR,
-                          harness  VARCHAR
-                      ) NOT NULL
+    source            agent_trace_state.source_config NOT NULL
                       CHECK (
                           (source.root_dir IS NULL OR regexp_matches(source.root_dir, '\S'))
                           AND (source.harness IS NULL OR regexp_matches(source.harness, '\S'))
                       ),
-    lance             STRUCT(
-                          uri                   VARCHAR,
-                          max_steps_per_segment INTEGER,
-                          compact_min_fragments INTEGER
-                      ) NOT NULL
+    lance             agent_trace_state.lance_config NOT NULL
                       CHECK (
                           lance.uri IS NOT NULL AND regexp_matches(lance.uri, '\S')
                           AND lance.max_steps_per_segment IS NOT NULL AND lance.max_steps_per_segment > 0
