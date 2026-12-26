@@ -4,8 +4,6 @@
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/common/types/timestamp.hpp"
 
-#include <algorithm>
-
 namespace duckdb {
 
 bool IsBlankString(const string &input) {
@@ -23,17 +21,7 @@ string StripJsonlSuffix(const string &filename) {
 
 int64_t GetMetadataMtimeNs(const FileMetadata &stats) {
 	int64_t mtime_ns = 0;
-	if (!Timestamp::TryGetEpochNanoSeconds(stats.last_modification_time, mtime_ns)) {
-		return 0;
-	}
-	return mtime_ns;
-}
-
-vector<std::pair<string, bool>> ListSortedDirectoryEntries(FileSystem &fs, const string &dir) {
-	vector<std::pair<string, bool>> entries;
-	fs.ListFiles(dir, [&](const string &name, bool is_dir) { entries.emplace_back(name, is_dir); });
-	std::sort(entries.begin(), entries.end());
-	return entries;
+	return Timestamp::TryGetEpochNanoSeconds(stats.last_modification_time, mtime_ns) ? mtime_ns : 0;
 }
 
 bool TryBuildSingleFileTraceStream(FileSystem &fs, const string &harness, const string &session_id,

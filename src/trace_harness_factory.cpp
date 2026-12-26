@@ -7,21 +7,16 @@
 #include "harness/generic_jsonl_harness.hpp"
 
 namespace duckdb {
-namespace {
-
-vector<unique_ptr<TraceHarness>> BuildBuiltinHarnesses() {
-	vector<unique_ptr<TraceHarness>> harnesses;
-	harnesses.push_back(make_uniq<CodexHarness>());
-	harnesses.push_back(make_uniq<ClaudeCodeHarness>());
-	harnesses.push_back(make_uniq<AntigravityHarness>());
-	harnesses.push_back(make_uniq<CursorHarness>());
-	return harnesses;
-}
-
-} // namespace
 
 const vector<unique_ptr<TraceHarness>> &TraceHarnessFactory::GetBuiltinHarnesses() {
-	static const auto harnesses = BuildBuiltinHarnesses();
+	static const auto harnesses = []() {
+		vector<unique_ptr<TraceHarness>> list;
+		list.push_back(make_uniq<CodexHarness>());
+		list.push_back(make_uniq<ClaudeCodeHarness>());
+		list.push_back(make_uniq<AntigravityHarness>());
+		list.push_back(make_uniq<CursorHarness>());
+		return list;
+	}();
 	return harnesses;
 }
 

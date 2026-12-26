@@ -10,6 +10,9 @@ public:
 	              vector<DiscoveredTraceStream> &out) const override;
 
 protected:
+	//! Return true if this directory is handled as a stream itself (skipping recursion into it).
+	virtual bool TryHandleDirectory(FileSystem &fs, const string &dir, const vector<string> &rel_parts,
+	                                vector<DiscoveredTraceStream> &out) const;
 	virtual bool ShouldIncludeFile(const vector<string> &rel_parts, bool default_layout) const;
 	virtual string ExtractSessionId(const string &file_path, const vector<string> &rel_parts) const;
 

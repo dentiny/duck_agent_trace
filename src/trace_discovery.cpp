@@ -9,6 +9,7 @@
 #include "trace_utils.hpp"
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
 
 namespace duckdb {
@@ -25,27 +26,34 @@ struct DiscoverState : public GlobalTableFunctionState {
 	idx_t offset = 0;
 };
 
+string ParseNonBlankString(const Value &value, const char *name) {
+	if (value.IsNull()) {
+		throw InvalidInputException("%s must not be NULL", name);
+	}
+	auto result = StringValue::Get(value);
+	if (IsBlankString(result)) {
+		throw InvalidInputException("%s must not be empty", name);
+	}
+	return result;
+}
+
+string ResolveExistingDir(FileSystem &fs, const string &dir) {
+	const string resolved = fs.CanonicalizePath(fs.ExpandPath(dir));
+	if (!fs.DirectoryExists(resolved)) {
+		throw InvalidInputException("Trace root_dir '%s' does not exist", resolved);
+	}
+	return resolved;
+}
+
 unique_ptr<FunctionData> BindDiscover(ClientContext &, TableFunctionBindInput &input, vector<LogicalType> &types,
                                       vector<Identifier> &names) {
 	auto data = make_uniq<DiscoverBindData>();
 	for (const auto &parameter : input.named_parameters) {
 		const auto &param_name = parameter.first.GetIdentifierName();
 		if (param_name == "root_dir") {
-			if (parameter.second.IsNull()) {
-				throw InvalidInputException("root_dir must not be NULL");
-			}
-			data->root_dir = StringValue::Get(parameter.second);
-			if (IsBlankString(data->root_dir)) {
-				throw InvalidInputException("root_dir must not be empty");
-			}
+			data->root_dir = ParseNonBlankString(parameter.second, "root_dir");
 		} else if (param_name == "harness") {
-			if (parameter.second.IsNull()) {
-				throw InvalidInputException("harness must not be NULL");
-			}
-			data->harness = StringValue::Get(parameter.second);
-			if (IsBlankString(data->harness)) {
-				throw InvalidInputException("harness must not be empty");
-			}
+			data->harness = ParseNonBlankString(parameter.second, "harness");
 		}
 	}
 
@@ -66,11 +74,6 @@ void DiscoverFunction(ClientContext &context, TableFunctionInput &input, DataChu
 		state.streams = DiscoverTraceStreams(context, bind_data.root_dir, bind_data.harness);
 		state.initialized = true;
 	}
-	if (state.offset >= state.streams.size()) {
-		output.SetCardinality(0);
-		return;
-	}
-
 	const idx_t count = MinValue<idx_t>(state.streams.size() - state.offset, STANDARD_VECTOR_SIZE);
 	for (idx_t i = 0; i < count; i++) {
 		const auto &stream = state.streams[state.offset + i];
@@ -94,53 +97,29 @@ vector<DiscoveredTraceStream> DiscoverTraceStreams(ClientContext &context, const
 
 	if (!harness_filter.empty()) {
 		auto harness = TraceHarnessFactory::Create(harness_filter);
-
-		string target_dir;
-		bool default_layout = false;
 		if (!root_dir.empty()) {
-			target_dir = fs.CanonicalizePath(fs.ExpandPath(root_dir));
-			if (!fs.DirectoryExists(target_dir)) {
-				throw InvalidInputException("Trace root_dir '%s' does not exist", target_dir);
-			}
+			harness->Discover(fs, ResolveExistingDir(fs, root_dir), false, streams);
 		} else {
-			target_dir = harness->DefaultRoot(fs, fs.GetHomeDirectory());
+			const string target_dir = harness->DefaultRoot(fs, fs.GetHomeDirectory());
 			if (target_dir.empty()) {
 				throw InvalidInputException("root_dir parameter is required for custom harness '%s'", harness_filter);
 			}
-			if (!fs.DirectoryExists(target_dir)) {
-				return streams;
+			if (fs.DirectoryExists(target_dir)) {
+				harness->Discover(fs, target_dir, true, streams);
 			}
-			default_layout = true;
 		}
-		harness->Discover(fs, target_dir, default_layout, streams);
 	} else {
-		string home_root;
-		if (!root_dir.empty()) {
-			home_root = fs.CanonicalizePath(fs.ExpandPath(root_dir));
-			if (!fs.DirectoryExists(home_root)) {
-				throw InvalidInputException("Trace root_dir '%s' does not exist", home_root);
-			}
-		} else {
-			home_root = fs.GetHomeDirectory();
-		}
-
+		const string home_root = root_dir.empty() ? fs.GetHomeDirectory() : ResolveExistingDir(fs, root_dir);
 		for (const auto &harness : TraceHarnessFactory::GetBuiltinHarnesses()) {
 			const string subdir = harness->DefaultRoot(fs, home_root);
-			if (subdir.empty() || !fs.DirectoryExists(subdir)) {
-				continue;
+			if (!subdir.empty() && fs.DirectoryExists(subdir)) {
+				harness->Discover(fs, subdir, true, streams);
 			}
-			harness->Discover(fs, subdir, true, streams);
 		}
 	}
 
 	std::sort(streams.begin(), streams.end(), [](const DiscoveredTraceStream &a, const DiscoveredTraceStream &b) {
-		if (a.harness != b.harness) {
-			return a.harness < b.harness;
-		}
-		if (a.session_id != b.session_id) {
-			return a.session_id < b.session_id;
-		}
-		return a.file_key < b.file_key;
+		return std::tie(a.harness, a.session_id, a.file_key) < std::tie(b.harness, b.session_id, b.file_key);
 	});
 	return streams;
 }
