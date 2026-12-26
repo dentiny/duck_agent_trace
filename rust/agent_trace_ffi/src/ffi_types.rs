@@ -1,7 +1,4 @@
-//! Typed `#[repr(C)]` FFI data structures and backing-arena helpers.
-//!
-//! All serialization and JSON parsing stays inside Rust; C++ exchanges plain typed C structs and
-//! frees each result handle with a single destructor call.
+//! Typed `#[repr(C)]` FFI structs and stable heap arena helpers.
 
 use std::ffi::{c_char, c_void};
 use std::ptr;
@@ -88,22 +85,19 @@ impl StringArena {
     }
 
     pub fn push_opt(&mut self, value: Option<String>) -> AgentTraceStr {
-        match value {
-            Some(v) => self.push(v),
-            None => AgentTraceStr::empty(),
-        }
+        value.map_or(AgentTraceStr::empty(), |v| self.push(v))
     }
 }
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
-pub struct AgentTraceOptI64 {
+pub struct AgentTraceOpt<T> {
     pub is_some: bool,
-    pub value: i64,
+    pub value: T,
 }
 
-impl From<Option<i64>> for AgentTraceOptI64 {
-    fn from(opt: Option<i64>) -> Self {
+impl<T: Default> From<Option<T>> for AgentTraceOpt<T> {
+    fn from(opt: Option<T>) -> Self {
         match opt {
             Some(value) => Self {
                 is_some: true,
@@ -111,48 +105,15 @@ impl From<Option<i64>> for AgentTraceOptI64 {
             },
             None => Self {
                 is_some: false,
-                value: 0,
+                value: T::default(),
             },
         }
     }
 }
 
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct AgentTraceOptU64 {
-    pub is_some: bool,
-    pub value: u64,
-}
-
-impl AgentTraceOptU64 {
-    pub const fn into_option(self) -> Option<u64> {
-        if self.is_some {
-            Some(self.value)
-        } else {
-            None
-        }
-    }
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct AgentTraceOptF64 {
-    pub is_some: bool,
-    pub value: f64,
-}
-
-impl From<Option<f64>> for AgentTraceOptF64 {
-    fn from(opt: Option<f64>) -> Self {
-        match opt {
-            Some(value) => Self {
-                is_some: true,
-                value,
-            },
-            None => Self {
-                is_some: false,
-                value: 0.0,
-            },
-        }
+impl<T: Copy> AgentTraceOpt<T> {
+    pub fn into_option(self) -> Option<T> {
+        self.is_some.then_some(self.value)
     }
 }
 
@@ -217,8 +178,8 @@ pub struct AgentTraceReadDeltasRequest {
     pub home_dir: AgentTraceStr,
     pub watermarks: *const AgentTraceWatermark,
     pub watermarks_len: usize,
-    pub max_bytes_per_stream: AgentTraceOptU64,
-    pub max_total_bytes: AgentTraceOptU64,
+    pub max_bytes_per_stream: AgentTraceOpt<u64>,
+    pub max_total_bytes: AgentTraceOpt<u64>,
 }
 
 #[repr(C)]
@@ -254,10 +215,10 @@ pub struct AgentTraceNormalizedStep {
     pub reasoning_content: AgentTraceStr,
     pub tool_calls_json: AgentTraceStr,
     pub observation_json: AgentTraceStr,
-    pub input_tokens: AgentTraceOptI64,
-    pub cached_tokens: AgentTraceOptI64,
-    pub output_tokens: AgentTraceOptI64,
-    pub cost_usd: AgentTraceOptF64,
+    pub input_tokens: AgentTraceOpt<i64>,
+    pub cached_tokens: AgentTraceOpt<i64>,
+    pub output_tokens: AgentTraceOpt<i64>,
+    pub cost_usd: AgentTraceOpt<f64>,
     pub atif_step_json: AgentTraceStr,
 }
 
@@ -270,24 +231,17 @@ pub struct AgentTraceNormalizeResult {
     pub owner: *mut c_void,
 }
 
-/// Backing storage owned by [`AgentTraceDiscoverResult`].
+/// Backing storage kept alive for the lifetime of an FFI result handle.
 #[derive(Debug)]
-pub struct DiscoverOwner {
-    pub items: Box<[AgentTraceStream]>,
+pub struct SingleSliceOwner<T> {
+    pub items: Box<[T]>,
     pub arena: StringArena,
 }
 
-/// Backing storage owned by [`AgentTraceReadDeltasResult`].
+/// Backing storage kept alive for [`AgentTraceReadDeltasResult`].
 #[derive(Debug)]
 pub struct ReadDeltasOwner {
     pub lines: Box<[AgentTraceDeltaLine]>,
     pub watermarks: Box<[AgentTraceWatermark]>,
-    pub arena: StringArena,
-}
-
-/// Backing storage owned by [`AgentTraceNormalizeResult`].
-#[derive(Debug)]
-pub struct NormalizeOwner {
-    pub steps: Box<[AgentTraceNormalizedStep]>,
     pub arena: StringArena,
 }
