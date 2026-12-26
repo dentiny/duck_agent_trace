@@ -1,41 +1,17 @@
 #define DUCKDB_EXTENSION_MAIN
 
 #include "agent_trace_extension.hpp"
-#include "duckdb.hpp"
-#include "duckdb/common/exception.hpp"
-#include "duckdb/function/scalar_function.hpp"
-#include <duckdb/parser/parsed_data/create_scalar_function_info.hpp>
-
-// OpenSSL linked through vcpkg
-#include <openssl/opensslv.h>
+#include "duck_schema_extension.hpp"
+#include "duckdb/main/database.hpp"
+#include "schema_migration.hpp"
 
 namespace duckdb {
 namespace {
 
-void AgentTraceScalarFun(DataChunk &args, ExpressionState &state, Vector &result) {
-	auto &name_vector = args.data[0];
-	UnaryExecutor::Execute<string_t, string_t>(name_vector, result, args.size(), [&](string_t name) {
-		return StringVector::AddString(result, "AgentTrace " + name.GetString() + " 🐥");
-	});
-}
-
-void AgentTraceOpenSSLVersionScalarFun(DataChunk &args, ExpressionState &state, Vector &result) {
-	auto &name_vector = args.data[0];
-	UnaryExecutor::Execute<string_t, string_t>(name_vector, result, args.size(), [&](string_t name) {
-		return StringVector::AddString(result, "AgentTrace " + name.GetString() + ", my linked OpenSSL version is " +
-		                                           OPENSSL_VERSION_TEXT);
-	});
-}
-
 void LoadInternal(ExtensionLoader &loader) {
-	auto agent_trace_scalar_function =
-	    ScalarFunction("agent_trace", {LogicalType::VARCHAR}, LogicalType::VARCHAR, AgentTraceScalarFun);
-	loader.RegisterFunction(agent_trace_scalar_function);
-
-	auto agent_trace_openssl_version_scalar_function = ScalarFunction(
-	    "agent_trace_openssl_version", {LogicalType::VARCHAR}, LogicalType::VARCHAR, AgentTraceOpenSSLVersionScalarFun);
-	loader.RegisterFunction(agent_trace_openssl_version_scalar_function);
-
+	DuckDB db(loader.GetDatabaseInstance());
+	db.LoadStaticExtension<DuckSchemaExtension>();
+	RegisterSchemaMigration(loader);
 	loader.SetDescription("Collect, normalize, and sync continuous coding-agent trajectories into Lance and DuckDB.");
 }
 
@@ -53,7 +29,7 @@ std::string AgentTraceExtension::Version() const {
 #ifdef EXT_VERSION_AGENT_TRACE
 	return EXT_VERSION_AGENT_TRACE;
 #else
-	return "";
+	return "0.1.0";
 #endif
 }
 

@@ -1,23 +1,23 @@
 # name: test/sql/agent_trace.test
-# description: test agent_trace extension
+# description: verify agent_trace loads duck_schema dependency and registers schema migration
 # group: [sql]
 
-# Before we load the extension, this will fail
+# Before loading the extension, migrate_agent_trace_schema does not exist
 statement error
-SELECT agent_trace('Sam');
+CALL migrate_agent_trace_schema();
 ----
-Catalog Error: Scalar Function with name agent_trace does not exist!
+Catalog Error: Table Function with name migrate_agent_trace_schema does not exist!
 
-# Require statement will ensure this test is run with this extension loaded
 require agent_trace
 
-# Confirm the extension works
+# Loading agent_trace statically loads duck_schema
 query I
-SELECT agent_trace('Sam');
+SELECT count(*) FROM duck_schema_version();
 ----
-AgentTrace Sam 🐥
+0
 
-query I
-SELECT agent_trace_openssl_version('Michael') ILIKE 'AgentTrace Michael, my linked OpenSSL version is OpenSSL%';
+# Default scope migrates agent_sessions catalog schema
+query TTI
+CALL migrate_agent_trace_schema();
 ----
-true
+memory	catalog	1
