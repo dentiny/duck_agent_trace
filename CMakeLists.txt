@@ -204,7 +204,8 @@ set(EXTENSION_SOURCES
     src/trace_state_store.cpp
     src/trace_subscription.cpp
     src/trace_sync.cpp
-    src/trace_utils.cpp)
+    src/trace_utils.cpp
+    src/trace_worker.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})

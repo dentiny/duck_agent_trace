@@ -1,0 +1,126 @@
+# name: test/sql/trace_worker.test
+# description: Test background polling worker lifecycle (start, status, incremental sync, stop, idempotency, validation)
+# group: [sql]
+
+require agent_trace
+
+statement ok
+ATTACH ':memory:' AS worker_state;
+
+# Status before starting reports running = false
+query TTTI
+SELECT running, state_catalog, subscription, cycles_completed
+FROM agent_trace_status();
+----
+false	NULL	NULL	0
+
+# Seed a Claude Code trace file in TEST_DIR
+statement ok
+COPY (
+    SELECT '{"type":"user","timestamp":"2026-12-25T10:00:00Z","cwd":"/repo","message":{"role":"user","content":"hello"}}'
+    UNION ALL
+    SELECT '{"type":"assistant","timestamp":"2026-12-25T10:00:01Z","message":{"role":"assistant","model":"claude-sonnet-4","content":[{"type":"text","text":"world"}],"usage":{"input_tokens":10,"output_tokens":5}}}'
+) TO '{TEST_DIR}/bg-sess-1.jsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
+
+statement ok
+SELECT * FROM agent_trace_subscribe(
+    state_catalog := 'worker_state',
+    name := 'bg_sub',
+    source := {'root_dir': '{TEST_DIR}', 'harness': 'claude-code'},
+    lance := {'uri': '{TEST_DIR}/bg.lance', 'max_steps_per_segment': 100},
+    poll_interval_ms := 60000
+);
+
+# Start background worker and wait for first background sync cycle deterministically
+query TTTT
+SELECT running, state_catalog, subscription_filter, started_at IS NOT NULL
+FROM agent_trace_start(state_catalog := 'worker_state', initial_sync := true);
+----
+true	worker_state	NULL	true
+
+# Status reflects completed background sync cycle with exact counters
+query TTTIIIIITTT
+SELECT running, state_catalog, subscription, cycles_completed, total_lines_read, total_steps_normalized,
+       total_segments_written, error_count, last_sync_at IS NOT NULL, last_lance_version IS NOT NULL, last_error
+FROM agent_trace_status();
+----
+true	worker_state	bg_sub	1	2	2	1	0	true	true	NULL
+
+# Verify Lance dataset was written by the background thread
+query TII
+SELECT exists, row_count, fragment_count
+FROM agent_trace_dataset_stats(state_catalog := 'worker_state', subscription := 'bg_sub');
+----
+true	1	1
+
+# Starting again with the same catalog is idempotent
+query TT
+SELECT running, state_catalog
+FROM agent_trace_start(state_catalog := 'worker_state');
+----
+true	worker_state
+
+# Stop worker cleanly and inspect summary
+query TTIII
+SELECT was_running, state_catalog, cycles_completed, total_segments_written, total_errors
+FROM agent_trace_stop();
+----
+true	worker_state	1	1	0
+
+# Status after stop reports running = false and preserves metrics
+query TTII
+SELECT running, subscription, total_segments_written, error_count
+FROM agent_trace_status();
+----
+false	bg_sub	1	0
+
+# Second stop is idempotent
+query T
+SELECT was_running FROM agent_trace_stop();
+----
+false
+
+# Append another event and restart scoped to bg_sub -> picks up incremental delta only
+statement ok
+COPY (
+    SELECT '{"type":"user","timestamp":"2026-12-25T10:00:00Z","cwd":"/repo","message":{"role":"user","content":"hello"}}'
+    UNION ALL
+    SELECT '{"type":"assistant","timestamp":"2026-12-25T10:00:01Z","message":{"role":"assistant","model":"claude-sonnet-4","content":[{"type":"text","text":"world"}],"usage":{"input_tokens":10,"output_tokens":5}}}'
+    UNION ALL
+    SELECT '{"type":"user","timestamp":"2026-12-25T10:00:05Z","message":{"role":"user","content":"second turn"}}'
+) TO '{TEST_DIR}/bg-sess-1.jsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
+
+query TTT
+SELECT running, state_catalog, subscription_filter
+FROM agent_trace_start(state_catalog := 'worker_state', subscription := 'bg_sub', initial_sync := true);
+----
+true	worker_state	bg_sub
+
+query TII
+SELECT exists, row_count, fragment_count
+FROM agent_trace_dataset_stats(state_catalog := 'worker_state', subscription := 'bg_sub');
+----
+true	2	2
+
+query TTIII
+SELECT was_running, state_catalog, cycles_completed, total_segments_written, total_errors
+FROM agent_trace_stop();
+----
+true	worker_state	1	1	0
+
+# Validation errors
+statement error
+SELECT * FROM agent_trace_start(state_catalog := 'worker_state', subscription := 'nonexistent');
+----
+Invalid Input Error
+
+statement ok
+BEGIN TRANSACTION;
+
+statement error
+SELECT * FROM agent_trace_start(state_catalog := 'worker_state');
+----
+Invalid Input Error
+
+statement ok
+ROLLBACK;
