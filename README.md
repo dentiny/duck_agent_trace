@@ -4,6 +4,8 @@ DuckDB extension for continuous coding-agent trajectory collection, ATIF-v1.8 no
 
 ## Architecture
 
+![duck_agent_trace architecture](docs/architecture.svg)
+
 - **Thin DuckDB C++ layer (`src/`)**: Registers SQL table functions, manages `duck_schema`-versioned state tables (`subscriptions`, `file_watermarks`, `session_cursors`), resolves ephemeral cloud credentials from DuckDB's `SecretManager`, and hosts the per-database background polling worker (`TraceWorkerManager`). Zero JSON parsing or Lance logic lives in C++.
 - **Typed Rust C-ABI staticlib (`rust/agent_trace_ffi/`)**: Orchestrates `agent-trace-tail` (multi-harness file discovery, generation-aware byte-offset tailing, cross-chunk stitching), `agent-trace-core` (ATIF-v1.8 normalization for Claude Code, Codex, Cursor, Antigravity, and custom JSONL harnesses), and `agent-trace-lance` (resumable segmentation, Lance appends, manifest stats, and native compaction).
 
