@@ -6,10 +6,7 @@
 
 namespace duckdb {
 
-class FileHandle;
 class FileSystem;
-
-inline constexpr idx_t TRACE_PREFIX_HASH_BYTES = 4096;
 
 struct DiscoveredTraceStream {
 	string file_key;
@@ -38,9 +35,6 @@ public:
 	virtual void Discover(FileSystem &fs, const string &root_dir, bool default_layout,
 	                      vector<DiscoveredTraceStream> &out) const = 0;
 };
-
-string ComputeSha256Hex(const_data_ptr_t data, idx_t len);
-string ReadFilePrefix(FileSystem &fs, FileHandle &handle, idx_t max_bytes);
 
 const vector<unique_ptr<TraceHarness>> &GetBuiltinTraceHarnesses();
 const TraceHarness *FindBuiltinTraceHarness(const string &name);
