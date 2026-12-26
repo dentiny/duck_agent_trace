@@ -2,7 +2,7 @@ CREATE SCHEMA IF NOT EXISTS agent_trace_state;
 
 CREATE TABLE agent_trace_state.file_watermarks (
     file_key           VARCHAR PRIMARY KEY CHECK (regexp_matches(file_key, '\S')),
-    harness            VARCHAR NOT NULL CHECK (harness IN ('codex', 'claude-code', 'antigravity', 'cursor')),
+    harness            VARCHAR NOT NULL CHECK (regexp_matches(harness, '\S')),
     session_id         VARCHAR NOT NULL CHECK (regexp_matches(session_id, '\S')),
     generation         BIGINT  NOT NULL DEFAULT 1 CHECK (generation >= 1),
     acked_offset       BIGINT  NOT NULL DEFAULT 0 CHECK (acked_offset >= 0),
@@ -15,7 +15,7 @@ CREATE TABLE agent_trace_state.file_watermarks (
 );
 
 CREATE TABLE agent_trace_state.session_cursors (
-    harness            VARCHAR NOT NULL CHECK (harness IN ('codex', 'claude-code', 'antigravity', 'cursor')),
+    harness            VARCHAR NOT NULL CHECK (regexp_matches(harness, '\S')),
     session_id         VARCHAR NOT NULL CHECK (regexp_matches(session_id, '\S')),
     total_steps        BIGINT  NOT NULL DEFAULT 0 CHECK (total_steps >= 0),
     flushed_step_idx   BIGINT  NOT NULL DEFAULT -1 CHECK (flushed_step_idx >= -1),
@@ -26,7 +26,7 @@ CREATE TABLE agent_trace_state.session_cursors (
 );
 
 CREATE TABLE agent_trace_state.media_hashes (
-    harness            VARCHAR NOT NULL CHECK (harness IN ('codex', 'claude-code', 'antigravity', 'cursor')),
+    harness            VARCHAR NOT NULL CHECK (regexp_matches(harness, '\S')),
     session_id         VARCHAR NOT NULL CHECK (regexp_matches(session_id, '\S')),
     rel_path           VARCHAR NOT NULL CHECK (regexp_matches(rel_path, '\S')),
     sha256             VARCHAR NOT NULL CHECK (regexp_matches(sha256, '\S')),

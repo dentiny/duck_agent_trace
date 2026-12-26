@@ -3,7 +3,7 @@ CREATE SCHEMA IF NOT EXISTS agent_sessions;
 CREATE TABLE agent_sessions.sessions (
     user_id             VARCHAR NOT NULL CHECK (regexp_matches(user_id, '\S')),
     owner_email         VARCHAR NOT NULL CHECK (regexp_matches(owner_email, '\S')),
-    harness             VARCHAR NOT NULL CHECK (harness IN ('codex', 'claude-code', 'antigravity', 'cursor')),
+    harness             VARCHAR NOT NULL CHECK (regexp_matches(harness, '\S')),
     session_id          VARCHAR NOT NULL CHECK (regexp_matches(session_id, '\S')),
     host_id             VARCHAR NOT NULL CHECK (regexp_matches(host_id, '\S')),
     cluster             VARCHAR NOT NULL CHECK (regexp_matches(cluster, '\S')),
@@ -30,7 +30,7 @@ CREATE TABLE agent_sessions.sessions (
 
 CREATE TABLE agent_sessions.segments (
     user_id              VARCHAR NOT NULL CHECK (regexp_matches(user_id, '\S')),
-    harness              VARCHAR NOT NULL CHECK (harness IN ('codex', 'claude-code', 'antigravity', 'cursor')),
+    harness              VARCHAR NOT NULL CHECK (regexp_matches(harness, '\S')),
     session_id           VARCHAR NOT NULL CHECK (regexp_matches(session_id, '\S')),
     segment_idx          INTEGER NOT NULL CHECK (segment_idx >= 0),
     trial_id             UUID    NOT NULL UNIQUE,
@@ -56,7 +56,7 @@ CREATE TABLE agent_sessions.segments (
 
 CREATE TABLE agent_sessions.restore_snapshots (
     user_id             VARCHAR NOT NULL CHECK (regexp_matches(user_id, '\S')),
-    harness             VARCHAR NOT NULL CHECK (harness IN ('codex', 'claude-code', 'antigravity', 'cursor')),
+    harness             VARCHAR NOT NULL CHECK (regexp_matches(harness, '\S')),
     session_id          VARCHAR NOT NULL CHECK (regexp_matches(session_id, '\S')),
     artifact_key        VARCHAR NOT NULL CHECK (regexp_matches(artifact_key, '\S')),
     s3_uri              VARCHAR NOT NULL CHECK (regexp_matches(s3_uri, '\S')),

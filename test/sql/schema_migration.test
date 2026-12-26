@@ -51,12 +51,12 @@ SELECT count(*) FROM agent_sessions.sessions;
 ----
 1
 
-# Invalid harness rejected by CHECK constraint
+# Blank harness rejected by CHECK constraint
 statement error
 INSERT INTO agent_sessions.sessions (
     user_id, owner_email, harness, session_id, host_id, cluster, updated_at
 ) VALUES (
-    'qima', 'qima@hark.com', 'unknown-harness', 'sess-002', 'host', 'cluster',
+    'qima', 'qima@hark.com', '   ', 'sess-002', 'host', 'cluster',
     TIMESTAMPTZ '2026-12-25 00:00:00+00'
 );
 ----
