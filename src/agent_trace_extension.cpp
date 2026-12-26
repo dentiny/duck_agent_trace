@@ -8,6 +8,7 @@
 #include "trace_discovery.hpp"
 #include "trace_normalizer.hpp"
 #include "trace_subscription.hpp"
+#include "trace_sync.hpp"
 
 namespace duckdb {
 namespace {
@@ -20,6 +21,7 @@ void LoadInternal(ExtensionLoader &loader) {
 	RegisterTraceDeltaReader(loader);
 	RegisterTraceNormalizer(loader);
 	RegisterTraceSubscriptions(loader);
+	RegisterTraceSync(loader);
 	loader.SetDescription("Collect, normalize, and sync continuous coding-agent trajectories into Lance and DuckDB.");
 }
 

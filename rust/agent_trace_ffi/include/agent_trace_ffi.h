@@ -30,6 +30,11 @@ typedef struct AgentTraceOptF64 {
 	double value;
 } AgentTraceOptF64;
 
+typedef struct AgentTraceKV {
+	AgentTraceStr key;
+	AgentTraceStr value;
+} AgentTraceKV;
+
 typedef struct AgentTraceDiscoverRequest {
 	AgentTraceStr root_dir;
 	AgentTraceStr harness;
@@ -62,6 +67,13 @@ typedef struct AgentTraceWatermark {
 	int64_t last_mtime_ns;
 	uint64_t last_size;
 } AgentTraceWatermark;
+
+typedef struct AgentTraceSessionCursor {
+	AgentTraceStr harness;
+	AgentTraceStr session_id;
+	int64_t flushed_step_idx;
+	uint32_t next_segment_idx;
+} AgentTraceSessionCursor;
 
 typedef struct AgentTraceDeltaLine {
 	AgentTraceStr file_key;
@@ -124,6 +136,66 @@ typedef struct AgentTraceNormalizeResult {
 	void *owner;
 } AgentTraceNormalizeResult;
 
+typedef struct AgentTraceSyncLanceRequest {
+	AgentTraceStr root_dir;
+	AgentTraceStr harness;
+	AgentTraceStr home_dir;
+	AgentTraceStr lance_uri;
+	const AgentTraceKV *storage_options;
+	size_t storage_options_len;
+	AgentTraceStr user_id;
+	uint32_t max_steps_per_segment;
+	AgentTraceOptU64 compact_min_fragments;
+	const AgentTraceWatermark *watermarks;
+	size_t watermarks_len;
+	const AgentTraceSessionCursor *cursors;
+	size_t cursors_len;
+	AgentTraceOptU64 max_bytes_per_stream;
+	AgentTraceOptU64 max_total_bytes;
+} AgentTraceSyncLanceRequest;
+
+typedef struct AgentTraceSyncLanceResult {
+	uint64_t lines_read;
+	uint64_t steps_normalized;
+	uint64_t malformed_lines;
+	uint64_t segments_written;
+	AgentTraceOptU64 lance_version;
+	bool compacted;
+	const AgentTraceWatermark *updated_watermarks;
+	size_t updated_watermarks_len;
+	const AgentTraceSessionCursor *updated_cursors;
+	size_t updated_cursors_len;
+	void *owner;
+} AgentTraceSyncLanceResult;
+
+typedef struct AgentTraceLanceTargetRequest {
+	AgentTraceStr lance_uri;
+	const AgentTraceKV *storage_options;
+	size_t storage_options_len;
+} AgentTraceLanceTargetRequest;
+
+typedef struct AgentTraceDatasetStats {
+	bool exists;
+	uint64_t lance_version;
+	uint64_t row_count;
+	uint64_t fragment_count;
+} AgentTraceDatasetStats;
+
+typedef struct AgentTraceCompactRequest {
+	AgentTraceStr lance_uri;
+	const AgentTraceKV *storage_options;
+	size_t storage_options_len;
+	AgentTraceOptU64 target_rows_per_fragment;
+} AgentTraceCompactRequest;
+
+typedef struct AgentTraceCompactionReport {
+	uint64_t fragments_removed;
+	uint64_t fragments_added;
+	uint64_t files_removed;
+	uint64_t files_added;
+	uint64_t lance_version;
+} AgentTraceCompactionReport;
+
 // Returns a NUL-terminated UTF-8 crate version string (free via agent_trace_ffi_free_string).
 char *agent_trace_ffi_version(void);
 
@@ -141,6 +213,16 @@ void agent_trace_ffi_free_read_deltas_result(AgentTraceReadDeltasResult *result)
 int32_t agent_trace_ffi_normalize_deltas(const AgentTraceNormalizeRequest *req,
                                          AgentTraceNormalizeResult **out_result, char **out_error);
 void agent_trace_ffi_free_normalize_result(AgentTraceNormalizeResult *result);
+
+int32_t agent_trace_ffi_sync_lance(const AgentTraceSyncLanceRequest *req,
+                                   AgentTraceSyncLanceResult **out_result, char **out_error);
+void agent_trace_ffi_free_sync_lance_result(AgentTraceSyncLanceResult *result);
+
+int32_t agent_trace_ffi_dataset_stats(const AgentTraceLanceTargetRequest *req,
+                                      AgentTraceDatasetStats *out_result, char **out_error);
+
+int32_t agent_trace_ffi_compact_dataset(const AgentTraceCompactRequest *req,
+                                        AgentTraceCompactionReport *out_result, char **out_error);
 
 void agent_trace_ffi_free_string(char *ptr);
 
