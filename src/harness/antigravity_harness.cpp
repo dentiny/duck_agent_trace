@@ -1,8 +1,10 @@
 #include "harness/antigravity_harness.hpp"
 
+#include "atif_types.hpp"
 #include "duckdb/common/file_open_flags.hpp"
 #include "duckdb/common/file_system.hpp"
 #include "duckdb/common/string_util.hpp"
+#include "json_utils.hpp"
 #include "trace_utils.hpp"
 
 #include <algorithm>
@@ -243,6 +245,79 @@ void AntigravityHarness::ReadDelta(FileSystem &fs, const DiscoveredTraceStream &
 	next_wm.last_mtime_ns = max_mtime_ns;
 	next_wm.last_size = total_size;
 	batch.updated_watermarks.push_back(std::move(next_wm));
+}
+
+void AntigravityHarness::NormalizeLine(const TraceDeltaLine &delta, NormalizedTraceBatch &out) const {
+	using namespace duckdb_yyjson; // NOLINT(google-build-using-namespace)
+
+	auto doc = ParseJsonLine(delta.line);
+	yyjson_val *root = doc ? yyjson_doc_get_root(doc.get()) : nullptr;
+	if (!root || !yyjson_is_obj(root)) {
+		out.skipped_malformed_lines++;
+		return;
+	}
+
+	yyjson_val *parts = yyjson_obj_get(root, "parts");
+	if (!parts || !yyjson_is_arr(parts)) {
+		JsonlTraceHarness::NormalizeLine(delta, out);
+		return;
+	}
+
+	auto step = InitStepFromDelta(delta);
+	step.timestamp = GetJsonString(root, "timestamp");
+	step.source = NormalizeAtifSource(GetJsonString(root, "role"));
+	step.model_name = GetJsonString(root, "model");
+	if (step.model_name.empty()) {
+		step.model_name = GetJsonString(root, "modelVersion");
+	}
+
+	ForEachJsonArrayItem(parts, [&](yyjson_val *part) {
+		if (!yyjson_is_obj(part)) {
+			return;
+		}
+		yyjson_val *thought_flag = yyjson_obj_get(part, "thought");
+		const bool is_thought = thought_flag && yyjson_is_bool(thought_flag) && yyjson_get_bool(thought_flag);
+		const string text = GetJsonString(part, "text");
+		if (!text.empty()) {
+			if (is_thought) {
+				AppendTextLine(step.reasoning_content, text);
+			} else {
+				AppendTextLine(step.message, text);
+			}
+		}
+		if (yyjson_val *fc = yyjson_obj_get(part, "functionCall")) {
+			AtifToolCall call;
+			call.tool_call_id = GetJsonString(fc, "id");
+			call.function_name = GetJsonString(fc, "name");
+			call.arguments_json = WriteJsonValue(yyjson_obj_get(fc, "args"));
+			if (call.arguments_json.empty()) {
+				call.arguments_json = "{}";
+			}
+			step.tool_calls.push_back(std::move(call));
+		}
+		if (yyjson_val *fr = yyjson_obj_get(part, "functionResponse")) {
+			AtifObservationResult obs;
+			obs.source_call_id = GetJsonString(fr, "id");
+			if (obs.source_call_id.empty()) {
+				obs.source_call_id = GetJsonString(fr, "name");
+			}
+			obs.content = ExtractJsonTextContent(yyjson_obj_get(fr, "response"));
+			step.observations.push_back(std::move(obs));
+		}
+	});
+
+	ParseTokenMetrics(yyjson_obj_get(root, "usageMetadata"), step.metrics);
+
+	if (!step.timestamp.empty() || !step.model_name.empty()) {
+		SessionMetadataUpdate meta;
+		meta.harness = delta.harness;
+		meta.session_id = delta.session_id;
+		meta.model_name = step.model_name;
+		meta.first_event_ts = step.timestamp;
+		meta.last_event_ts = step.timestamp;
+		out.RecordSessionMetadata(meta);
+	}
+	out.steps.push_back(std::move(step));
 }
 
 bool AntigravityHarness::TryHandleDirectory(FileSystem &fs, const string &dir, const vector<string> &rel_parts,

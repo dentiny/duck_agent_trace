@@ -10,6 +10,7 @@ public:
 	              vector<DiscoveredTraceStream> &out) const override;
 	void ReadDelta(FileSystem &fs, const DiscoveredTraceStream &stream, const FileWatermarkState *existing,
 	               TraceDeltaBatch &batch) const override;
+	void NormalizeLine(const TraceDeltaLine &delta, NormalizedTraceBatch &out) const override;
 
 protected:
 	//! Return true if this directory is handled as a stream itself (skipping recursion into it).

@@ -1,13 +1,17 @@
 #include "harness/jsonl_trace_harness.hpp"
 
+#include "atif_types.hpp"
 #include "duckdb/common/file_open_flags.hpp"
 #include "duckdb/common/file_system.hpp"
 #include "duckdb/common/string_util.hpp"
+#include "json_utils.hpp"
 #include "trace_utils.hpp"
 
 #include <utility>
 
 namespace duckdb {
+
+using namespace duckdb_yyjson; // NOLINT(google-build-using-namespace)
 
 void JsonlTraceHarness::Discover(FileSystem &fs, const string &root_dir, bool default_layout,
                                  vector<DiscoveredTraceStream> &out) const {
@@ -71,6 +75,117 @@ void JsonlTraceHarness::ReadDelta(FileSystem &fs, const DiscoveredTraceStream &s
 	next_wm.last_mtime_ns = mtime_ns;
 	next_wm.last_size = file_size;
 	batch.updated_watermarks.push_back(std::move(next_wm));
+}
+
+void JsonlTraceHarness::NormalizeLine(const TraceDeltaLine &delta, NormalizedTraceBatch &out) const {
+	auto doc = ParseJsonLine(delta.line);
+	yyjson_val *root = doc ? yyjson_doc_get_root(doc.get()) : nullptr;
+	if (!root || !yyjson_is_obj(root)) {
+		out.skipped_malformed_lines++;
+		return;
+	}
+
+	auto step = InitStepFromDelta(delta);
+	step.timestamp = GetJsonString(root, "timestamp");
+
+	string raw_role = GetJsonString(root, "source");
+	if (raw_role.empty()) {
+		raw_role = GetJsonString(root, "role");
+	}
+	if (raw_role.empty()) {
+		raw_role = GetJsonString(root, "type");
+	}
+	if (raw_role.empty()) {
+		raw_role = GetJsonString(root, "event");
+	}
+	step.source = NormalizeAtifSource(raw_role);
+
+	step.model_name = GetJsonString(root, "model_name");
+	if (step.model_name.empty()) {
+		step.model_name = GetJsonString(root, "model");
+	}
+
+	if (yyjson_val *msg = yyjson_obj_get(root, "message")) {
+		if (yyjson_is_obj(msg)) {
+			if (step.model_name.empty()) {
+				step.model_name = GetJsonString(msg, "model");
+			}
+			ParseContentBlocks(yyjson_obj_get(msg, "content"), step);
+			ParseTokenMetrics(yyjson_obj_get(msg, "usage"), step.metrics);
+		} else {
+			ParseContentBlocks(msg, step);
+		}
+	}
+	if (yyjson_val *content = yyjson_obj_get(root, "content")) {
+		ParseContentBlocks(content, step);
+	}
+	AppendTextLine(step.message, GetJsonString(root, "text"));
+
+	string reasoning = GetJsonString(root, "reasoning_content");
+	if (reasoning.empty()) {
+		reasoning = GetJsonString(root, "thinking");
+	}
+	if (reasoning.empty()) {
+		reasoning = GetJsonString(root, "reasoning");
+	}
+	AppendTextLine(step.reasoning_content, reasoning);
+
+	if (yyjson_val *tool_calls = yyjson_obj_get(root, "tool_calls")) {
+		ForEachJsonArrayItem(tool_calls, [&](yyjson_val *item) {
+			if (!yyjson_is_obj(item)) {
+				return;
+			}
+			AtifToolCall call;
+			call.tool_call_id = GetJsonString(item, "tool_call_id");
+			if (call.tool_call_id.empty()) {
+				call.tool_call_id = GetJsonString(item, "id");
+			}
+			call.function_name = GetJsonString(item, "function_name");
+			if (call.function_name.empty()) {
+				call.function_name = GetJsonString(item, "name");
+			}
+			yyjson_val *args = yyjson_obj_get(item, "arguments");
+			if (!args) {
+				args = yyjson_obj_get(item, "input");
+			}
+			call.arguments_json =
+			    args ? (yyjson_is_str(args) ? string(yyjson_get_str(args), yyjson_get_len(args)) : WriteJsonValue(args))
+			         : "{}";
+			step.tool_calls.push_back(std::move(call));
+		});
+	}
+
+	if (yyjson_val *obs = yyjson_obj_get(root, "observation")) {
+		yyjson_val *results = yyjson_is_obj(obs) ? yyjson_obj_get(obs, "results") : obs;
+		ForEachJsonArrayItem(results, [&](yyjson_val *item) {
+			if (!yyjson_is_obj(item)) {
+				return;
+			}
+			AtifObservationResult res;
+			res.source_call_id = GetJsonString(item, "source_call_id");
+			res.content = ExtractJsonTextContent(yyjson_obj_get(item, "content"));
+			step.observations.push_back(std::move(res));
+		});
+	}
+
+	ParseTokenMetrics(yyjson_obj_get(root, "metrics"), step.metrics);
+	ParseTokenMetrics(yyjson_obj_get(root, "usage"), step.metrics);
+
+	if (step.message.empty() && step.reasoning_content.empty() && step.tool_calls.empty() &&
+	    step.observations.empty() && step.metrics.Empty()) {
+		step.extra_json = delta.line;
+	}
+
+	if (!step.timestamp.empty() || !step.model_name.empty()) {
+		SessionMetadataUpdate meta;
+		meta.harness = delta.harness;
+		meta.session_id = delta.session_id;
+		meta.model_name = step.model_name;
+		meta.first_event_ts = step.timestamp;
+		meta.last_event_ts = step.timestamp;
+		out.RecordSessionMetadata(meta);
+	}
+	out.steps.push_back(std::move(step));
 }
 
 bool JsonlTraceHarness::TryHandleDirectory(FileSystem &, const string &, const vector<string> &,

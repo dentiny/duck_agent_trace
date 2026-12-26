@@ -1,0 +1,78 @@
+# name: test/sql/trace_normalizer.test
+# description: Test ATIF-v1.8 normalization across built-in and custom harnesses
+# group: [sql]
+
+require agent_trace
+
+statement ok
+ATTACH ':memory:' AS norm_state;
+
+statement ok
+SELECT * FROM migrate_agent_trace_schema(catalog := 'norm_state', scope := 'sync_state');
+
+# Normalize built-in fixtures across all 4 harnesses (verifying Antigravity cross-chunk stitching and source mapping)
+query TTITT
+SELECT harness, session_id, step_id, source, message
+FROM normalize_agent_trace_deltas(state_catalog := 'norm_state', root_dir := 'test/data/traces')
+ORDER BY harness, session_id, step_id;
+----
+antigravity	sess-ag-1	1	agent	(empty)
+antigravity	sess-ag-1	2	agent	hello world
+antigravity	sess-ag-1	3	agent	(empty)
+claude-code	sess-claude-1	1	user	hi
+codex	01a295a5-113b-7663-8592-11d9a028de20	1	user	(empty)
+codex	01a295a5-113b-7663-8592-11d9a028de20	2	agent	(empty)
+cursor	sess-cursor-1	1	user	hello
+
+# Realistic Codex rollout: session_meta (metadata-only), message, reasoning, function_call, function_call_output, plus malformed line resilience
+statement ok
+COPY (
+  SELECT line FROM (VALUES
+    (1, '{"type":"session_meta","timestamp":"2026-12-25T10:00:00Z","payload":{"cwd":"/repo","model_provider":"openai"}}'),
+    (2, '{"type":"response_item","timestamp":"2026-12-25T10:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fix bug"}]}}'),
+    (3, '{"type":"response_item","timestamp":"2026-12-25T10:00:02Z","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"checking tests"}]}}'),
+    (4, '{"type":"response_item","timestamp":"2026-12-25T10:00:03Z","payload":{"type":"function_call","call_id":"call_1","name":"shell","arguments":"{\"cmd\":\"ls\"}"}}'),
+    (5, '{"type":"response_item","timestamp":"2026-12-25T10:00:04Z","payload":{"type":"function_call_output","call_id":"call_1","output":"ok"}}'),
+    (6, 'not valid json')
+  ) t(ord, line) ORDER BY ord
+) TO '{TEST_DIR}/codex_real.jsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
+
+query ITTTTT
+SELECT step_id, source, message, reasoning_content, tool_calls, observation
+FROM normalize_agent_trace_deltas(state_catalog := 'norm_state', root_dir := '{TEST_DIR}', harness := 'codex')
+WHERE session_id = 'codex_real'
+ORDER BY step_id;
+----
+1	user	fix bug	NULL	NULL	NULL
+2	agent	(empty)	checking tests	NULL	NULL
+3	agent	(empty)	NULL	[{"tool_call_id":"call_1","function_name":"shell","arguments":{"cmd":"ls"}}]	NULL
+4	agent	(empty)	NULL	NULL	{"results":[{"source_call_id":"call_1","content":"ok"}]}
+
+# Realistic Claude Code entry: thinking + text + tool_use + usage tokens, and skips progress noise
+statement ok
+COPY (
+  SELECT line FROM (VALUES
+    (1, '{"type":"progress","timestamp":"2026-12-25T11:00:00Z","data":{}}'),
+    (2, '{"type":"assistant","timestamp":"2026-12-25T11:00:01Z","cwd":"/repo","message":{"role":"assistant","model":"claude-sonnet-4","content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":"running"},{"type":"tool_use","id":"tu_1","name":"Read","input":{"path":"a.cpp"}}],"usage":{"input_tokens":100,"cache_read_input_tokens":40,"output_tokens":25}}}')
+  ) t(ord, line) ORDER BY ord
+) TO '{TEST_DIR}/claude_real.jsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
+
+query TTTTTIII
+SELECT source, model_name, message, reasoning_content, tool_calls, input_tokens, cached_tokens, output_tokens
+FROM normalize_agent_trace_deltas(state_catalog := 'norm_state', root_dir := '{TEST_DIR}', harness := 'claude-code')
+WHERE session_id = 'claude_real';
+----
+agent	claude-sonnet-4	running	plan	[{"tool_call_id":"tu_1","function_name":"Read","arguments":{"path":"a.cpp"}}]	100	40	25
+
+# Realistic Antigravity / Gemini entry: parts (thought + text + functionCall) + usageMetadata + serialized ATIF-v1.8 step JSON
+statement ok
+COPY (
+  SELECT '{"role":"model","model":"gemini-3","parts":[{"thought":true,"text":"think"},{"text":"answer"},{"functionCall":{"id":"fc_1","name":"grep","args":{"q":"foo"}}}],"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":12}}'
+) TO '{TEST_DIR}/ag_real.jsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
+
+query TTTTTIIT
+SELECT source, model_name, message, reasoning_content, tool_calls, input_tokens, output_tokens, atif_step_json
+FROM normalize_agent_trace_deltas(state_catalog := 'norm_state', root_dir := '{TEST_DIR}', harness := 'antigravity')
+WHERE session_id = 'ag_real';
+----
+agent	gemini-3	answer	think	[{"tool_call_id":"fc_1","function_name":"grep","arguments":{"q":"foo"}}]	50	12	{"step_id":1,"source":"agent","model_name":"gemini-3","message":"answer","reasoning_content":"think","tool_calls":[{"tool_call_id":"fc_1","function_name":"grep","arguments":{"q":"foo"}}],"metrics":{"prompt_tokens":50,"completion_tokens":12}}

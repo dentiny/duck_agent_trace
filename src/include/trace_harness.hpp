@@ -6,6 +6,7 @@
 namespace duckdb {
 
 class FileSystem;
+struct NormalizedTraceBatch;
 
 struct DiscoveredTraceStream {
 	string file_key;
@@ -64,6 +65,9 @@ public:
 	//! Harness-private state is serialized into `FileWatermarkState::cursor_token` and parsed only by this harness.
 	virtual void ReadDelta(FileSystem &fs, const DiscoveredTraceStream &stream, const FileWatermarkState *existing,
 	                       TraceDeltaBatch &batch) const = 0;
+
+	//! Normalize a single raw JSONL line into ATIF-v1.8 steps and/or session metadata updates.
+	virtual void NormalizeLine(const TraceDeltaLine &delta, NormalizedTraceBatch &out) const = 0;
 };
 
 } // namespace duckdb
