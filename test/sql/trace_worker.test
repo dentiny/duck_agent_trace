@@ -3,6 +3,7 @@
 # group: [sql]
 
 require agent_trace
+
 require lance
 
 statement ok
